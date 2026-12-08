@@ -22,229 +22,469 @@ class CourseController extends Controller
 {
     //
 
+    /** Course setup is an administrative action; instructor viewing stays read-only. */
+    private function ensureCurriculumManager(): void
+    {
+        $user = auth()->user();
+        abort_unless($user && in_array((int) $user->user_type_status, [1, 2], true)
+            && (int) $user->course_setup === 1, 403, 'You cannot manage course curricula.');
+    }
+
+    /** The application stores academic sessions as YYYY/YYYY+1 strings. */
+    private function validAcademicSession(string $session): bool
+    {
+        if (!preg_match('/^(20\d{2})\/(20\d{2})$/', $session, $parts)) {
+            return false;
+        }
+        return (int) $parts[2] === ((int) $parts[1] + 1);
+    }
+
+    private function curriculumRedirect(Course $course): array
+    {
+        return [
+            'programme' => $course->course,
+            'stdLevel' => $course->level,
+            'semester' => $course->semester,
+            'acadSession' => $course->session1,
+        ];
+    }
+
+    /** Prevent duplicate course codes within ONE curriculum scope. */
+    private function courseCodeExists(string $programme, string $level, string $semester, string $session, string $code, ?int $exceptId = null): bool
+    {
+        return Course::query()
+            ->where('course', $programme)
+            ->where('level', $level)
+            ->where('semester', $semester)
+            ->where('session1', $session)
+            ->whereRaw('UPPER(TRIM(course_code)) = ?', [strtoupper(trim($code))])
+            ->when($exceptId, fn ($q) => $q->where('id', '!=', $exceptId))
+            ->exists();
+    }
+
+    /** Corrections to published curricula are restricted to superadmins. */
+    private function ensureCurriculumCorrectionAdmin(): void
+    {
+        $this->ensureCurriculumManager();
+        abort_unless((int) auth()->user()->user_type_status === 1, 403, 'Only a superadmin may unlock or republish a curriculum correction.');
+    }
+
+    private function curriculumStatus(string $programme, string $session): string
+    {
+        return DB::table('curriculum_session_states')
+            ->where('programme', $programme)->where('session1', $session)
+            ->value('status') ?? 'legacy';
+    }
+
+    private function logCurriculumChange(string $programme, string $session, string $event, ?int $courseId, array $before = [], array $after = [], ?string $reason = null): void
+    {
+        DB::table('curriculum_change_logs')->insert([
+            'programme' => $programme,
+            'session1' => $session,
+            'course_id' => $courseId,
+            'event' => $event,
+            'reason' => $reason,
+            'before_data' => $before ? json_encode($before) : null,
+            'after_data' => $after ? json_encode($after) : null,
+            'user_id' => auth()->id(),
+            'created_at' => now(),
+        ]);
+    }
+
+    /**
+     * Score tables do not yet identify an academic curriculum session reliably.
+     * Therefore even an apparently unrelated admission cohort must be treated as
+     * potentially affected by structural curriculum edits.
+     */
+    private function resultsMayUseCurriculum(string $programme, ?string $level = null, ?string $semester = null): bool
+    {
+        foreach (['results', 'result_computes'] as $table) {
+            $query = DB::table($table)->where('course', $programme);
+            if ($level !== null) $query->where('class', $level);
+            if ($semester !== null) $query->where('semester', $semester);
+            if ($query->exists()) return true;
+        }
+        return false;
+    }
+
+    private function ensureStructuralChangeSafe(string $programme, string $level, string $semester): void
+    {
+        if ($this->resultsMayUseCurriculum($programme, $level, $semester)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'curriculum' => 'Existing result records may depend on this programme, level and semester. Course additions, removals, code changes and unit changes are blocked pending a result-impact review. Course title spelling corrections are allowed during an authorised correction.',
+            ]);
+        }
+    }
+
+    /** Used for POST endpoints; locked sessions cannot be modified by forged requests. */
+    private function ensureCurriculumWritable(string $programme, string $session): void
+    {
+        $status = $this->curriculumStatus($programme, $session);
+        if ($status === 'published') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'curriculum' => 'This curriculum is published. A superadmin must unlock it before correction.',
+            ]);
+        }
+        if ($status === 'correction') $this->ensureCurriculumCorrectionAdmin();
+    }
+
+    public function curriculumUnlock(Request $request)
+    {
+        $this->ensureCurriculumCorrectionAdmin();
+        $data = $request->validate([
+            'programme' => 'required|string|max:255',
+            'acadSession' => 'required|string|max:9',
+            'reason' => 'required|string|min:10|max:1000',
+        ]);
+        if (!$this->validAcademicSession($data['acadSession'])) {
+            return back()->withErrors(['acadSession' => 'Invalid academic session.']);
+        }
+        $changed = DB::transaction(function () use ($data) {
+            $row = DB::table('curriculum_session_states')
+                ->where('programme', $data['programme'])
+                ->where('session1', $data['acadSession'])
+                ->lockForUpdate()->first();
+            if (!$row || $row->status !== 'published') return false;
+            DB::table('curriculum_session_states')->where('id', $row->id)
+                ->update(['status' => 'correction', 'updated_at' => now()]);
+            $this->logCurriculumChange($data['programme'], $data['acadSession'], 'unlock', null,
+                ['status' => 'published'], ['status' => 'correction'], trim($data['reason']));
+            return true;
+        }, 3);
+        return back()->with($changed ? 'success' : 'error', $changed
+            ? 'Curriculum unlocked for controlled correction. Republish when finished.'
+            : 'Only a published curriculum can be unlocked.');
+    }
+
+    public function curriculumRepublish(Request $request)
+    {
+        $this->ensureCurriculumCorrectionAdmin();
+        $data = $request->validate([
+            'programme' => 'required|string|max:255',
+            'acadSession' => 'required|string|max:9',
+            'reason' => 'required|string|min:10|max:1000',
+        ]);
+        $changed = DB::transaction(function () use ($data) {
+            $row = DB::table('curriculum_session_states')
+                ->where('programme', $data['programme'])
+                ->where('session1', $data['acadSession'])
+                ->lockForUpdate()->first();
+            if (!$row || $row->status !== 'correction') return false;
+            if (!Course::where('course', $data['programme'])->where('session1', $data['acadSession'])->exists()) return false;
+            DB::table('curriculum_session_states')->where('id', $row->id)
+                ->update(['status' => 'published', 'updated_at' => now()]);
+            $this->logCurriculumChange($data['programme'], $data['acadSession'], 'republish', null,
+                ['status' => 'correction'], ['status' => 'published'], trim($data['reason']));
+            return true;
+        }, 3);
+        return back()->with($changed ? 'success' : 'error', $changed
+            ? 'Curriculum corrections saved and curriculum republished.'
+            : 'Republishing requires a curriculum that is currently unlocked for correction and contains courses.');
+    }
+
     public function courseSetup()
     {
         $user = auth()->user();
-        $rolePermission = $user->course_setup;
-
-        // Check if the user has permission
-        if ($rolePermission != 1) {
-            return redirect()->back()->with('error', 'You do not have permission to access this module.');
+        abort_unless($user && (int) $user->course_setup === 1, 403);
+        if ((int) $user->user_type_status === 3) {
+            $assignedCourse = Instructor::where('instructor_id', $user->id)->paginate(10);
+            return view('layout.course-list-view-instructor', compact('assignedCourse'));
         }
-
-        // Fetch common data
+        $this->ensureCurriculumManager();
         $allLevel = StudentLevel::all();
         $department = Department::all();
         $programmes = CourseStudyAll::orderBy('department', 'asc')->get();
-        $assignedCourse = Instructor::where('instructor_id', $user->id)->paginate(10);
-
-        // Handle view rendering based on user type status
-        if (in_array($user->user_type_status, [1, 2])) {
-            return view('layout.course', compact('allLevel', 'programmes','department'));
-        } elseif ($user->user_type_status == 3) {
-            return view('layout.course-list-view-instructor', compact('assignedCourse'));
-        }
-
-        // Default behavior if user_type_status is not handled
-        return redirect()->back()->with('error', 'Invalid user type status.');
+        $availableSessions = Course::whereNotNull('session1')->where('session1', '!=', '')
+            ->distinct()->orderBy('session1', 'desc')->pluck('session1');
+        return view('layout.course', compact('allLevel', 'programmes', 'department', 'availableSessions'));
     }
 
     public function courseList(Request $request)
     {
-        try {
-
-            $user = auth()->user();
-            
-                // Get the query parameters (fallback to default if not present)
-                $programme = $request->query('programme', '');
-                $semester = $request->query('semester', '');
-                $stdLevel = $request->query('stdLevel', '');
-
-                // Validate the inputs
-                if (empty($programme) || empty($semester) || empty($stdLevel)) {
-                    return redirect()->back()->with('error', 'All filters are required.');
-                }
-
-                // Fetch paginated results with the instructor relationship
-                $courses = Course::where('semester', $semester)
-                ->where('course', $programme)
-                ->where('level', $stdLevel)
-                // ->where('session1', '2024/2025')
-                ->with('instructor') // Eager load instructor relationship
-                ->orderBy('course_title', 'asc')
-                ->get();           
-
-                if ($courses->isEmpty()) {
-                    return view('layout.course-list-view', [
-                        'courses' => $courses,
-                        'studentLevel' => $stdLevel,
-                        'programme' => $programme,
-                        'semester' => $semester,
-                    ])->with('error', 'No course found for the selected filters.');
-                    // return redirect()->back()->with('error', 'No course found for the selected filters.');
-                }
-
-                return view('layout.course-list-view', [
-                    'courses' => $courses,
-                    'studentLevel' => $stdLevel,
-                    'programme' => $programme,
-                    'semester' => $semester,
-                ]);
-
-        } catch (\Exception $e) {
-            Log::error('Unexpected Error: ', [
-                'message' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-                'request' => $request->all(),
-            ]);
-            return redirect()->back()->with('error', 'An unexpected error occurred. Please try again later.');
+        $this->ensureCurriculumManager();
+        $data = $request->validate([
+            'programme' => 'required|string|max:255',
+            'stdLevel' => 'required|string|max:30',
+            'semester' => 'required|in:FIRST,SECOND',
+            'acadSession' => ['required', 'regex:/^20\d{2}\/20\d{2}$/'],
+        ]);
+        if (!$this->validAcademicSession($data['acadSession'])) {
+            return back()->withErrors(['acadSession' => 'Select a valid consecutive academic session.'])->withInput();
         }
+        $courses = Course::where('semester', $data['semester'])
+            ->where('course', $data['programme'])
+            ->where('level', $data['stdLevel'])
+            ->where('session1', $data['acadSession'])
+            ->with('instructor')->orderBy('course_title')->get();
+        return view('layout.course-list-view', [
+            'courses' => $courses,
+            'studentLevel' => $data['stdLevel'],
+            'programme' => $data['programme'],
+            'semester' => $data['semester'],
+            'acadSession' => $data['acadSession'],
+            'curriculumStatus' => DB::table('curriculum_session_states')
+                ->where('programme', $data['programme'])
+                ->where('session1', $data['acadSession'])->value('status') ?? 'legacy',
+        ]);
     }
 
     public function courseAdd(Request $request)
     {
-        // Get the parameters from the request
-        $programme = $request->input('programme');
-        $studentLevel = $request->input('studentLevel');
-        $semester = $request->input('semester');
-
-        // Check if any of the parameters are empty, and redirect back to the 'course-setup' route
-        if (empty($programme) || empty($studentLevel) || empty($semester)) {
-            return redirect()->route('course-setup')->with('error', 'All fields are required.');
+        $this->ensureCurriculumManager();
+        $data = $request->validate([
+            'programme' => 'required|string',
+            'studentLevel' => 'required|string',
+            'semester' => 'required|in:FIRST,SECOND',
+            'acadSession' => 'required|string',
+        ]);
+        if (!$this->validAcademicSession($data['acadSession'])) {
+            return back()->with('error', 'Invalid academic session.');
         }
-
-        // Continue with the flow if parameters are not empty
-        return view('layout.course-add', compact('programme', 'studentLevel', 'semester'));
+        $programme = $data['programme'];
+        $studentLevel = $data['studentLevel'];
+        $semester = $data['semester'];
+        $acadSession = $data['acadSession'];
+        return view('layout.course-add', compact('programme', 'studentLevel', 'semester', 'acadSession'));
     }
 
     public function courseAddAction(Request $request)
     {
-        // Validate form data
-        $validated = $request->validate([
-            'programme' => 'required|string',
-            'stdLevel' => 'required|string',
-            'semester' => 'required|string',
-            'acadSession' => 'required|string',
-            'courseTitle' => 'required|string', // Unique within courses
-            'courseCode' => 'required|string',
-            'courseUnit' => 'required|numeric',
+        $this->ensureCurriculumManager();
+        $data = $request->validate([
+            'programme' => 'required|string|max:255',
+            'stdLevel' => 'required|string|max:30',
+            'semester' => 'required|in:FIRST,SECOND',
+            'acadSession' => 'required|string|max:9',
+            'courseTitle' => 'required|string|max:255',
+            'courseCode' => 'required|string|max:50',
+            'courseUnit' => 'required|numeric|min:0|max:50',
         ]);
-
-        // Check if a course with the same combination of course_title, programme, level, unit, and semester already exists
-        $existingCourse = Course::where([
-            ['course_title', '=', $request->courseTitle],
-            ['course', '=', $request->programme],
-            ['level', '=', $request->stdLevel],
-            ['course_unit', '=', $request->courseUnit],
-            ['semester', '=', $request->semester],
-            ['session1', '=', $request->acadSession],
-        ])->first();
-
-        // If a duplicate exists, return back with an error message
-        if ($existingCourse) {
-            return redirect()->back()->with('error', 'This course already exists with the same details.')->withInput();
+        if (!$this->validAcademicSession($data['acadSession'])) {
+            return back()->withErrors(['acadSession' => 'Invalid academic session.'])->withInput();
         }
-
-        // Create a new course
+        $data['courseCode'] = strtoupper(trim($data['courseCode']));
+        if ($this->courseCodeExists($data['programme'], $data['stdLevel'], $data['semester'], $data['acadSession'], $data['courseCode'])) {
+            return back()->withErrors(['courseCode' => 'This course code already exists for the selected programme, level, semester and session.'])->withInput();
+        }
+        $this->ensureCurriculumWritable($data['programme'], $data['acadSession']);
+        $this->ensureStructuralChangeSafe($data['programme'], $data['stdLevel'], $data['semester']);
+        // A new manual session is also a draft. Existing legacy sessions are left untouched.
+        if (!Course::where('course', $data['programme'])->where('session1', $data['acadSession'])->exists()) {
+            DB::table('curriculum_session_states')->insertOrIgnore([
+                'programme' => $data['programme'], 'session1' => $data['acadSession'],
+                'status' => 'draft', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
         $course = new Course();
-        $course->course_title = $request->courseTitle;
-        $course->course_code = $request->courseCode;
-        $course->course_unit = $request->courseUnit;
-        $course->course = $request->programme;
-        $course->level = $request->stdLevel;
-        $course->semester = $request->semester;
-        $course->session1 = $request->acadSession;
-        $course->save();
+        $course->course_title = trim($data['courseTitle']);
+        $course->course_code = $data['courseCode'];
+        $course->course_unit = $data['courseUnit'];
+        $course->course = $data['programme'];
+        $course->level = $data['stdLevel'];
+        $course->semester = $data['semester'];
+        $course->session1 = $data['acadSession'];
+        DB::transaction(function () use ($course) {
+            $course->save();
+            $this->logCurriculumChange($course->course, $course->session1, 'course_added', (int) $course->id, [], $course->only(['course_code', 'course_title', 'course_unit', 'level', 'semester']));
+        });
+        return redirect()->route('course-list', $this->curriculumRedirect($course))
+            ->with('success', 'Course added to the '.$data['acadSession'].' curriculum.');
+    }
 
-        // Redirect to the course-list route with the necessary parameters
-        return redirect()->route('course-list', [
-            'programme' => $request->programme,
-            'semester' => $request->semester,
-            'stdLevel' => $request->stdLevel
-        ])->with('success', 'Course added successfully!');
+    /** New-session curricula stay editable until explicitly published. */
+    private function curriculumIsDraft(string $programme, string $session): bool
+    {
+        return DB::table('curriculum_session_states')
+            ->where('programme', $programme)->where('session1', $session)
+            ->where('status', 'draft')->exists();
+    }
+
+    private function curriculumIsPublished(string $programme, string $session): bool
+    {
+        return DB::table('curriculum_session_states')
+            ->where('programme', $programme)->where('session1', $session)
+            ->where('status', 'published')->exists();
+    }
+
+    private function requireEditableCurriculum(Course $course): void
+    {
+        $this->ensureCurriculumWritable($course->course, $course->session1);
+        if ($this->curriculumStatus($course->course, $course->session1) === 'legacy'
+            && $this->courseHasRecordedResults($course)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'curriculum' => 'Historical course records referenced in results cannot be modified directly. Copy the curriculum to a new session.',
+            ]);
+        }
+    }
+
+    /** Conservative historical guard: score tables currently have no curriculum-row FK. */
+    private function courseHasRecordedResults(Course $course): bool
+    {
+        return DB::table('results')
+            ->where('course', $course->course)
+            ->where('class', $course->level)
+            ->where('semester', $course->semester)
+            ->where(function ($query) use ($course) {
+                for ($i = 1; $i <= 50; $i++) {
+                    $query->orWhere('ctitle'.$i, $course->course_code);
+                }
+            })->exists();
     }
 
     public function courseDelete($id)
     {
-        // Fetch the course by ID
+        $this->ensureCurriculumManager();
         $course = Course::findOrFail($id);
-
-        // Check if the course exists
-        if (!$course) {
-            return redirect()->back()->with('error', 'Course not found!');
+        if (Instructor::where('course_id', $course->id)->exists()) {
+            return back()->with('error', 'Remove the instructor assignment before deleting this course.');
         }
-
-        // Fetch the programme, semester, and stdLevel associated with the course
-        $programme = $course->course;
-        $semester = $course->semester;
-        $stdLevel = $course->level;
-
-        // Delete the course
-        $course->delete();
-
-        $instructorCourse = Instructor::where('course_id', $id)->first();
-        if($instructorCourse){
-             $instructorCourse->delete();
-        }
-
-        // Redirect back to the course list with success message and parameters
-        return redirect()->route('course-list', [
-            'programme' => $programme,
-            'semester' => $semester,
-            'stdLevel' => $stdLevel,
-        ])->with('success', 'Course deleted successfully!');
+        // NOTE: Result history is stored under admission year, not the curriculum's academic session.
+        // Deletion of an item used by a result cannot be automatically proven safe until result
+        // generation is migrated to curriculum-session references. Make the rule conservative.
+        $this->requireEditableCurriculum($course);
+        $this->ensureStructuralChangeSafe($course->course, $course->level, $course->semester);
+        $params = $this->curriculumRedirect($course);
+        DB::transaction(function () use ($course) {
+            $before = $course->only(['course_code', 'course_title', 'course_unit', 'level', 'semester']);
+            $this->logCurriculumChange($course->course, $course->session1, 'course_deleted', (int) $course->id, $before);
+            $course->delete();
+        });
+        return redirect()->route('course-list', $params)->with('success', 'Course deleted.');
     }
 
     public function courseEdit($id)
     {
-        $course = Course::find($id);
-
-        // Check if the course exists
-        if (!$course) {
-            return redirect()->back()->with('error', 'Course not found!');
-        }
-
+        $this->ensureCurriculumManager();
+        $course = Course::findOrFail($id);
+        $this->requireEditableCurriculum($course);
         return view('layout.course-edit', compact('course'));
-
     }
 
     public function courseEditAction(Request $request, $id)
     {
-        // Validate the form data
-        $validated = $request->validate([
-            'programme' => 'required|string',
-            'stdLevel' => 'required|string',
-            'semester' => 'required|string',
-            'acadSession' => 'required|string',
-            'courseTitle' => 'required|string', 
-            'courseCode' => 'required|string',
-            'courseUnit' => 'required|numeric',
+        $this->ensureCurriculumManager();
+        $course = Course::findOrFail($id);
+        $data = $request->validate([
+            'courseTitle' => 'required|string|max:255',
+            'courseCode' => 'required|string|max:50',
+            'courseUnit' => 'required|numeric|min:0|max:50',
         ]);
-
-        // Find the course to update
-        $course = Course::find($id);
-
-        // Check if course exists
-        if (!$course) {
-            return redirect()->route('course-list')->with('error', 'Course not found!');
+        $code = strtoupper(trim($data['courseCode']));
+        if ($this->courseCodeExists($course->course, $course->level, $course->semester, $course->session1, $code, (int) $course->id)) {
+            return back()->withErrors(['courseCode' => 'Course code already exists in this curriculum.'])->withInput();
         }
+        $this->requireEditableCurriculum($course);
+        $structureChanged = $code !== strtoupper(trim((string) $course->course_code))
+            || (float) $data['courseUnit'] !== (float) $course->course_unit;
+        if ($structureChanged) {
+            $this->ensureStructuralChangeSafe($course->course, $course->level, $course->semester);
+        }
+        $before = $course->only(['course_code', 'course_title', 'course_unit', 'level', 'semester']);
+        $course->course_title = trim($data['courseTitle']);
+        $course->course_code = $code;
+        $course->course_unit = $data['courseUnit'];
+        // Placement fields stay immutable, including during correction.
+        if ($course->isDirty()) {
+            DB::transaction(function () use ($course, $before) {
+                $course->save();
+                $this->logCurriculumChange($course->course, $course->session1, 'course_edited', (int) $course->id,
+                    $before, $course->only(['course_code', 'course_title', 'course_unit', 'level', 'semester']));
+            });
+        }
+        return redirect()->route('course-list', $this->curriculumRedirect($course))
+            ->with('success', 'Course updated in the '.$course->session1.' curriculum.');
+    }
 
-        // Update the course data
-        $course->course_title = $request->courseTitle;
-        $course->course_code = $request->courseCode;
-        $course->course_unit = $request->courseUnit;
-        $course->course = $request->programme;
-        $course->level = $request->stdLevel;
-        $course->semester = $request->semester;
-        $course->session1 = $request->acadSession;
-        $course->save();
+    /** Copy the ENTIRE programme curriculum from one academic session to its immediate successor. */
+    public function curriculumDuplicate(Request $request)
+    {
+        $this->ensureCurriculumManager();
+        $data = $request->validate([
+            'programme' => 'required|string|max:255',
+            'sourceSession' => 'required|string|max:9',
+            'targetSession' => 'required|string|max:9|different:sourceSession',
+        ]);
+        if (!$this->validAcademicSession($data['sourceSession']) || !$this->validAcademicSession($data['targetSession'])) {
+            return back()->withErrors(['targetSession' => 'Both academic sessions must use YYYY/YYYY+1.'])->withInput();
+        }
+        $sourceStart = (int) substr($data['sourceSession'], 0, 4);
+        $targetStart = (int) substr($data['targetSession'], 0, 4);
+        if ($targetStart !== $sourceStart + 1) {
+            return back()->withErrors(['targetSession' => 'Target must be the next academic session after the source.'])->withInput();
+        }
+        if (!CourseStudyAll::where('department', $data['programme'])->exists()) {
+            return back()->with('error', 'The selected programme does not exist.');
+        }
+        try {
+            $copied = DB::transaction(function () use ($data) {
+                $sourceCourses = Course::where('course', $data['programme'])
+                    ->where('session1', $data['sourceSession'])
+                    ->orderBy('level')->orderBy('semester')->orderBy('course_code')
+                    ->lockForUpdate()->get();
+                if ($sourceCourses->isEmpty()) {
+                    throw new \DomainException('The selected source session has no courses for this programme.');
+                }
+                if (DB::table('curriculum_session_states')
+                    ->where('programme', $data['programme'])->where('session1', $data['targetSession'])->exists()) {
+                    throw new \DomainException('The target session is already registered for this programme.');
+                }
+                if (Course::where('course', $data['programme'])
+                    ->where('session1', $data['targetSession'])->exists()) {
+                    throw new \DomainException('Target session already contains courses for this programme. Nothing has been overwritten.');
+                }
+                $seen = [];
+                foreach ($sourceCourses as $existing) {
+                    $key = strtoupper(trim($existing->level.'|'.$existing->semester.'|'.$existing->course_code));
+                    if (isset($seen[$key])) {
+                        throw new \DomainException('Source curriculum contains duplicate course codes within a level and semester. Fix these before copying.');
+                    }
+                    $seen[$key] = true;
+                }
+                DB::table('curriculum_session_states')->insertOrIgnore([
+                    'programme' => $data['programme'], 'session1' => $data['targetSession'],
+                    'status' => 'draft', 'created_at' => now(), 'updated_at' => now(),
+                ]);
+                foreach ($sourceCourses as $existing) {
+                    // replicate() retains course details but produces a distinct new row and ID.
+                    $new = $existing->replicate();
+                    $new->session1 = $data['targetSession'];
+                    $new->save();
+                    // Instructor assignments are intentionally NOT copied: they reference source row IDs.
+                }
+                return $sourceCourses->count();
+            }, 3);
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage())->withInput();
+        }
+        return redirect()->route('course-setup')
+            ->with('success', $copied.' courses copied from '.$data['sourceSession'].' to '.$data['targetSession'].'. Review and adjust the new session before using it for results.');
+    }
 
-        // Redirect back to course list with success message
-        return redirect()->route('course-list', [
-            'programme' => $course->course,
-            'semester' => $course->semester,
-            'stdLevel' => $course->level,
-        ])->with('success', 'Course updated successfully!');
+    /** Publish and lock a completed draft for one programme and session. */
+    public function curriculumPublish(Request $request)
+    {
+        $this->ensureCurriculumManager();
+        $data = $request->validate([
+            'programme' => 'required|string|max:255',
+            'acadSession' => 'required|string|max:9',
+        ]);
+        if (!Course::where('course', $data['programme'])->where('session1', $data['acadSession'])->exists()) {
+            return back()->with('error', 'Cannot publish an empty curriculum.');
+        }
+        $updated = DB::transaction(function () use ($data) {
+            $affected = DB::table('curriculum_session_states')
+                ->where('programme', $data['programme'])->where('session1', $data['acadSession'])
+                ->where('status', 'draft')->update(['status' => 'published', 'updated_at' => now()]);
+            if ($affected) {
+                $this->logCurriculumChange($data['programme'], $data['acadSession'], 'publish', null,
+                    ['status' => 'draft'], ['status' => 'published']);
+            }
+            return $affected;
+        });
+        if (!$updated) {
+            return back()->with('error', 'Only draft curricula can be published.');
+        }
+        return back()->with('success', $data['acadSession'].' curriculum published and locked.');
     }
 
     public function hodSetup()
@@ -380,6 +620,7 @@ class CourseController extends Controller
 
     public function courseAssign($id)
     {
+        $this->ensureCurriculumManager();
         // Fetch course assignment information
         $courseInfo = Instructor::where('course_id', $id)->first(); 
 
@@ -404,65 +645,34 @@ class CourseController extends Controller
 
     public function courseAssignAction(Request $request)
     {
-        $request->validate([
-            'acadSession' => 'required|string',
-            'instructorId' => 'required|exists:users,id',
-            'programme' => 'required|string',
-            'level' => 'required|string',
-            'semester' => 'required|string',
-            'courseTitle' => 'required|string',
-            'courseCode' => 'required|string',
-            'courseUnit' => 'required|integer',
+        $this->ensureCurriculumManager();
+        $data = $request->validate([
             'assignId' => 'required|exists:course,id',
+            'instructorId' => 'required|exists:users,id',
         ]);
-
-        // Check if there is an existing record in the instructor table for this course
-        $courseAssignment = Instructor::where('course_id', $request->assignId)        
-        ->first();
-
-        // Retrieve the selected instructor
-        $instructor = User::find($request->instructorId);
-
-        //---Get department
-        $department = CourseStudy::where('dept_name', $request->programme)->first();
-
-        if ($courseAssignment) {
-            // Update the existing record
-            $courseAssignment->update([
-                'instructor_id' => $instructor->id,
-                'instructor_name' => $instructor->last_name . ' ' . $instructor->first_name,
-                'session1' => $request->acadSession,
-            ]);
-
-            return redirect()->route('course-list', [
-                'programme' => $request->programme,
-                'stdLevel' => $request->level,
-                'semester' => $request->semester,
-                ])->with('success', 'Course re-assigned successfully.');
-
-        } else {
-            // Create a new record
-            Instructor::create([
-                'course_id' => $request->assignId,
-                'instructor_id' => $instructor->id,
-                'instructor_name' => $instructor->last_name . ' ' . $instructor->first_name,
-                'session1' => $request->acadSession,
-                'department' => $department->dept,
-                'programme' => $request->programme,
-                'level' => $request->level,
-                'semester' => $request->semester,
-                'course_title' => $request->courseTitle,
-                'course_code' => $request->courseCode,
-                'course_unit' => $request->courseUnit,
-                'assign_status' => "Active",
-            ]);
-
-            return redirect()->route('course-list', [
-            'programme' => $request->programme,
-            'stdLevel' => $request->level,
-            'semester' => $request->semester,
-            ])->with('success', 'Course assigned successfully.');
+        $course = Course::findOrFail($data['assignId']);
+        $instructor = User::where('id', $data['instructorId'])
+            ->where('user_type_status', 3)->firstOrFail();
+        $department = CourseStudy::where('dept_name', $course->course)->first();
+        if (!$department) {
+            return back()->with('error', 'Programme department is not configured.');
         }
+        $values = [
+            'instructor_id' => $instructor->id,
+            'instructor_name' => $instructor->last_name.' '.$instructor->first_name,
+            'session1' => $course->session1,
+            'department' => $department->dept,
+            'programme' => $course->course,
+            'level' => $course->level,
+            'semester' => $course->semester,
+            'course_title' => $course->course_title,
+            'course_code' => $course->course_code,
+            'course_unit' => $course->course_unit,
+            'assign_status' => 'Active',
+        ];
+        Instructor::updateOrCreate(['course_id' => $course->id], $values);
+        return redirect()->route('course-list', $this->curriculumRedirect($course))
+            ->with('success', 'Course instructor assignment saved for '.$course->session1.'.');
     }
 
     public function storeProgramme(Request $request)
@@ -492,64 +702,38 @@ class CourseController extends Controller
 
     public function printScoreSheet(Request $request)
     {
-        $programme = $request->programme;
-        $studentLevel = $request->studentLevel;
-        $semester = $request->semester;
-        $admission_year = $request->admission_year;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Fetch Courses
-        |--------------------------------------------------------------------------
-        */
-
+        $this->ensureCurriculumManager();
+        $data = $request->validate([
+            'programme' => 'required|string',
+            'studentLevel' => 'required|string',
+            'semester' => 'required|in:FIRST,SECOND',
+            'acadSession' => 'required|string',
+            'admission_year' => 'required|integer|min:2000|max:2100',
+        ]);
+        if (!$this->validAcademicSession($data['acadSession'])) {
+            return back()->with('error', 'Invalid academic session.');
+        }
+        $programme = $data['programme'];
+        $studentLevel = $data['studentLevel'];
+        $semester = $data['semester'];
+        $admission_year = $data['admission_year'];
+        $acadSession = $data['acadSession'];
         $courses = DB::table('course')
-            ->where('course', $programme)
-            ->where('level', $studentLevel)
-            ->where('semester', $semester)
-            ->orderBy('course_code')
-            ->get();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Fetch Students
-        |--------------------------------------------------------------------------
-        */
-
+            ->where('course', $programme)->where('level', $studentLevel)
+            ->where('semester', $semester)->where('session1', $acadSession)
+            ->orderBy('course_code')->get();
+        if ($courses->isEmpty()) {
+            return back()->with('error', 'No curriculum found for that academic session.');
+        }
         $students = DB::table('registrations')
-            ->where('course', $programme)
-            ->where('admission_year', $admission_year)
-            ->orderBy('surname')
-            ->orderBy('first_name')
-            ->get();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Fetch HOD
-        |--------------------------------------------------------------------------
-        */
-
-        $hod = DB::table('hods')
-            ->where('course', $programme)
-            ->first();
-
+            ->where('course', $programme)->where('admission_year', $admission_year)
+            ->orderBy('surname')->orderBy('first_name')->get();
+        $hod = DB::table('hods')->where('course', $programme)->first();
         $pdf = Pdf::loadView('pdf.imputation-sheet', compact(
-            'students',
-            'courses',
-            'programme',
-            'studentLevel',
-            'semester',
-            'admission_year',
-            'hod'
+            'students', 'courses', 'programme', 'studentLevel', 'semester',
+            'admission_year', 'acadSession', 'hod'
         ))->setPaper('a4', 'portrait');
-
-        $fileName = 
-            $programme . '_' .
-            $studentLevel . '_' .
-            $semester . '_Imputation_Sheet.pdf';
-
-        $fileName = str_replace(' ', '_', $fileName);
-
+        $fileName = preg_replace('/[^A-Za-z0-9_-]+/', '_', $programme.'_'.$studentLevel.'_'.$semester.'_'.$acadSession.'_Imputation_Sheet.pdf');
         return $pdf->download($fileName);
     }
 

@@ -99,6 +99,7 @@
                             <th scope="col">Units</th>
                             <th scope="col">Level</th>
                             <th scope="col">Semester</th>
+                            <th scope="col">Academic Session</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -112,6 +113,7 @@
                                 <td>{{ $rd->course_unit }}</td>
                                 <td>{{ $rd->level }}</td>
                                 <td><span class="ac-semester">{{ $rd->semester }}</span></td>
+                                <td>{{ $rd->session1 }}</td>
                             </tr>
                         @endforeach
                     </tbody>

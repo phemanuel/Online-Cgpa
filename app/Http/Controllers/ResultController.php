@@ -2425,8 +2425,8 @@ class ResultController extends Controller
                 ->with('error', 'An error occurred while computing the result. Please check the log and try again.');
         }
     }
-
-    public function firstSemester300($acadSession, $programme, $level, $semester, Request $request)
+    
+     public function firstSemester300($acadSession, $programme, $level, $semester, Request $request)
     {
         $collegeInfo = AdministratorControl::first();
 
@@ -2666,1048 +2666,369 @@ class ResultController extends Controller
         
     }
 
-        public function secondSemester300($acadSession, $programme, $level, $semester, Request $request)
-    {
-        try {
-    
-            Log::info('Starting second semester 300-level result computation...', [
-                'session' => $acadSession,
-                'programme' => $programme,
-                'level' => $level,
-                'semester' => $semester,
-            ]);
-    
-            $collegeInfo = AdministratorControl::first();
-    
-            // ---------------------------------------------------------
-            // Get course duration
-            // ---------------------------------------------------------
-            $courseStudy = CourseStudy::where('dept_name', $programme)->first();
-            $courseDuration = $courseStudy->dept_duration ?? 0;
-    
-            // ---------------------------------------------------------
-            // Check if already computed
-            // ---------------------------------------------------------
-            $resultComputeExists = ResultCompute::where('semester', $semester)
-                ->where('class', $level)
-                ->where('session1', $acadSession)
-                ->where('course', $programme)
-                ->exists();
-    
-            if ($resultComputeExists) {
-                return redirect()->back()->with(
-                    'error',
-                    'The result has been computed already. You can either preview, or delete and recompute.'
-                );
-            }
-    
-            // ---------------------------------------------------------
-            // First semester results
-            // ---------------------------------------------------------
-            $stdGpaFirst = ResultCompute::where('semester', 'First')
-                ->where('class', $level)
-                ->where('session1', $acadSession)
-                ->where('course', $programme)
-                ->get();
-    
-            if ($stdGpaFirst->isEmpty()) {
-                return redirect()->back()->with(
-                    'error',
-                    'First semester results not available.'
-                );
-            }
-    
-            // ---------------------------------------------------------
-            // Index first semester by admission number
-            // ---------------------------------------------------------
-            $firstSemesterData = [];
-    
-            foreach ($stdGpaFirst as $first) {
-    
-                $admissionNo = trim((string) $first->admission_no);
-    
-                if ($admissionNo === '') {
-                    continue;
-                }
-    
-                $firstSemesterData[$admissionNo] = [
-                    'gpa' => (float) ($first->gpa ?? 0),
-                    'totalFailedCourses' => (int) ($first->total_failed_course ?? 0),
-                    'totalCourseUnits' => (float) ($first->total_course_unit ?? 0),
-                    'totalGradePoints' => (float) ($first->total_grade_point ?? 0),
-                ];
-            }
-    
-            // ---------------------------------------------------------
-            // Second semester results
-            // ---------------------------------------------------------
-            $results = Result::where('semester', $semester)
-                ->where('class', $level)
-                ->where('session1', $acadSession)
-                ->where('course', $programme)
-                ->get();
-    
-            if ($results->isEmpty()) {
-                return redirect()->back()->with(
-                    'error',
-                    'No results found.'
-                );
-            }
-    
-            $grading = GradingSystem::first();
-    
-            if (!$grading) {
-                return redirect()->back()->with(
-                    'error',
-                    'The grading system has not been configured.'
-                );
-            }
-    
-            // ---------------------------------------------------------
-            // Grading structure
-            // ---------------------------------------------------------
-            $grades = [
-                [
-                    'min' => $grading->grade01,
-                    'max' => $grading->grade02,
-                    'unit' => $grading->unit01,
-                    'letter_grade' => $grading->lgrade1
-                ],
-                [
-                    'min' => $grading->grade11,
-                    'max' => $grading->grade12,
-                    'unit' => $grading->unit02,
-                    'letter_grade' => $grading->lgrade2
-                ],
-                [
-                    'min' => $grading->grade21,
-                    'max' => $grading->grade22,
-                    'unit' => $grading->unit03,
-                    'letter_grade' => $grading->lgrade3
-                ],
-                [
-                    'min' => $grading->grade31,
-                    'max' => $grading->grade32,
-                    'unit' => $grading->unit04,
-                    'letter_grade' => $grading->lgrade4
-                ],
-                [
-                    'min' => $grading->grade41,
-                    'max' => $grading->grade42,
-                    'unit' => $grading->unit05,
-                    'letter_grade' => $grading->lgrade5
-                ],
-                [
-                    'min' => $grading->grade51,
-                    'max' => $grading->grade52,
-                    'unit' => $grading->unit06,
-                    'letter_grade' => $grading->lgrade6
-                ],
-            ];
-    
-            $studentData = [];
-    
-            // =========================================================
-            // CALCULATE SECOND SEMESTER
-            // =========================================================
-            foreach ($results as $result) {
-    
-                $admissionNo = trim((string) $result->admission_no);
-    
-                // -----------------------------------------------------
-                // Make sure first semester exists
-                // -----------------------------------------------------
-                if (!isset($firstSemesterData[$admissionNo])) {
-    
-                    Log::warning('First semester result not found for student.', [
-                        'admission_no' => $admissionNo,
-                        'session' => $acadSession,
-                        'programme' => $programme,
-                        'level' => $level,
-                    ]);
-    
-                    // Do NOT use zero as a fake first semester result
-                    continue;
-                }
-    
-                $firstData = $firstSemesterData[$admissionNo];
-    
-                $totalUnits = 0;
-                $totalPoints = 0;
-                $totalFailed = 0;
-                $totalPassed = 0;
-    
-                $failedCourses = [];
-                $courses = [];
-    
-                // -----------------------------------------------------
-                // Process courses
-                // -----------------------------------------------------
-                for ($i = 1; $i <= 15; $i++) {
-    
-                    $score = $result->{"score$i"} ?? 0;
-                    $unit = (int) ($result->{"unit$i"} ?? 0);
-                    $title = trim($result->{"ctitle$i"} ?? '');
-                    $subject = trim($result->{"subject$i"} ?? '');
-    
-                    if (empty($title)) {
-                        continue;
-                    }
-    
-                    $gradePoint = 0;
-                    $letter = 'F';
-    
-                    foreach ($grades as $grade) {
-    
-                        if (
-                            $score >= $grade['min'] &&
-                            $score <= $grade['max']
-                        ) {
-                            $gradePoint = $grade['unit'];
-                            $letter = $grade['letter_grade'];
-                            break;
-                        }
-                    }
-    
-                    $coursePoint = $unit * $gradePoint;
-    
-                    $totalUnits += $unit;
-    
-                    if ($score >= 50) {
-    
-                        $totalPassed++;
-                        $totalPoints += $coursePoint;
-    
-                    } else {
-    
-                        if ($score > 0) {
-                            $totalFailed++;
-                            $failedCourses[] = $title;
-                        }
-                    }
-    
-                    $courses[] = [
-                        'subject' => $subject,
-                        'title' => $title,
-                        'unit' => $unit,
-                        'score' => $score,
-                        'grade' => $letter,
-                        'point' => $coursePoint,
-                    ];
-                }
-    
-                // -----------------------------------------------------
-                // Second semester GPA
-                // -----------------------------------------------------
-                $gpa = $totalUnits > 0
-                    ? ($totalPoints / $totalUnits)
-                    : 0;
-    
-                $gpa = round($gpa, 2);
-    
-                // -----------------------------------------------------
-                // Combined totals
-                // -----------------------------------------------------
-                $combinedUnits =
-                    $totalUnits +
-                    $firstData['totalCourseUnits'];
-    
-                $combinedPoints =
-                    $totalPoints +
-                    $firstData['totalGradePoints'];
-    
-                $combinedFailed =
-                    $totalFailed +
-                    $firstData['totalFailedCourses'];
-    
-                // -----------------------------------------------------
-                // Weighted CGPA
-                // -----------------------------------------------------
-                $cgpa = $combinedUnits > 0
-                    ? round($combinedPoints / $combinedUnits, 2)
-                    : 0;
-    
-                // -----------------------------------------------------
-                // Combined remark
-                // -----------------------------------------------------
-                $combinedRemark = $cgpa < 1.5
-                    ? 'Advised to withdraw'
-                    : (
-                        $combinedFailed > 3
-                            ? 'Repeat'
-                            : 'No Remark'
-                    );
-    
-                // -----------------------------------------------------
-                // Store calculated student data
-                // -----------------------------------------------------
-                $studentData[$admissionNo] = [
-    
-                    'info' => $result,
-    
-                    'courses' => $courses,
-    
-                    'gpa' => $gpa,
-    
-                    'cgpa' => $cgpa,
-    
-                    'firstGpa' => $firstData['gpa'],
-    
-                    'totalUnits' => $totalUnits,
-    
-                    'totalPoints' => $totalPoints,
-    
-                    'totalFailed' => $totalFailed,
-    
-                    'failedCourses' => $failedCourses,
-    
-                    'remark' => $totalFailed > 0
-                        ? 'HAS CARRYOVER'
-                        : 'PASSED ALL',
-    
-                    'totalRemark' => $combinedRemark,
-    
-                    'combinedUnits' => $combinedUnits,
-    
-                    'combinedPoints' => $combinedPoints,
-    
-                    'combinedFailed' => $combinedFailed,
-                ];
-            }
-    
-            // =========================================================
-            // SAVE RESULTS
-            // =========================================================
-            $serialNumber = 1;
-            foreach ($studentData as $sn => $data) {
-    
-                $result = $data['info'];
-    
-                // -----------------------------------------------------
-                // Check duplicate
-                // -----------------------------------------------------
-                $existingRecord = ResultCompute::where(
-                        'admission_no',
-                        $sn
-                    )
-                    ->where('semester', $semester)
-                    ->where('session1', $acadSession)
-                    ->where('class', $level)
-                    ->where('course', $programme)
-                    ->exists();
-    
-                if ($existingRecord) {
-                    continue;
-                }
-    
-                $compute = new ResultCompute();
-    
-                // -----------------------------------------------------
-                // Student information
-                // -----------------------------------------------------
-                $compute->admission_no = $sn;
-    
-                $compute->surname = $result->surname ?? '';
-    
-                $compute->first_name = $result->first_name ?? '';
-    
-                $compute->other_name = $result->other_name ?? '';
-    
-                $compute->student_full_name = trim(
-                    ($result->surname ?? '') . ' ' .
-                    ($result->first_name ?? '') . ' ' .
-                    ($result->other_name ?? '')
-                );
-    
-                $compute->class = $result->class ?? '';
-    
-                $compute->semester = $semester;
-    
-                $compute->session1 = $acadSession;
-    
-                $compute->course = $programme;
-    
-                $compute->no_of_course = $result->no_of_course ?? 0;
-    
-                // -----------------------------------------------------
-                // Second semester totals
-                // -----------------------------------------------------
-                $compute->total_course_unit =
-                    $data['totalUnits'];
-    
-                $compute->total_grade_point =
-                    $data['totalPoints'];
-    
-                $compute->total_failed_course =
-                    $data['totalFailed'];
-    
-                // -----------------------------------------------------
-                // GPA
-                // -----------------------------------------------------
-                $compute->gpa1 =
-                    $data['firstGpa'];
-    
-                $compute->gpa =
-                    $data['gpa'];
-    
-                $compute->gpa2 =
-                    $data['gpa'];
-    
-                // -----------------------------------------------------
-                // CGPA
-                // -----------------------------------------------------
-                $compute->cgpa =
-                    $data['cgpa'];
-    
-                // -----------------------------------------------------
-                // Combined totals
-                // -----------------------------------------------------
-                $compute->all_total_failed_course =
-                    $data['combinedFailed'];
-    
-                $compute->all_total_course_unit =
-                    $data['combinedUnits'];
-    
-                $compute->all_total_grade_point =
-                    $data['combinedPoints'];
-    
-                // -----------------------------------------------------
-                // Remarks
-                // -----------------------------------------------------
-                $compute->failed_course =
-                    !empty($data['failedCourses'])
-                        ? implode(', ', $data['failedCourses'])
-                        : '';
-    
-                $compute->remark =
-                    $data['remark'];
-    
-                $compute->total_remark =
-                    $data['totalRemark'];
-    
-                // -----------------------------------------------------
-                // Save course details
-                // -----------------------------------------------------
-                foreach ($data['courses'] as $i => $course) {
-    
-                    $col = $i + 1;
-    
-                    if ($col > 19) {
-                        break;
-                    }
-    
-                    $compute["subject{$col}"] =
-                        $course['subject'] ?? '';
-    
-                    $compute["score{$col}"] =
-                        $course['score'] ?? 0;
-    
-                    $compute["unit{$col}"] =
-                        $course['unit'] ?? 0;
-    
-                    $compute["subjectgrade{$col}"] =
-                        $course['grade'] ?? 'F';
-    
-                    $compute["ctitle{$col}"] =
-                        $course['title'] ?? '';
-    
-                    $compute["ctotal{$col}"] =
-                        $course['point'] ?? 0;
-                }
-    
-                // -----------------------------------------------------
-                // Save carryovers
-                // -----------------------------------------------------
-                if (!empty($data['failedCourses'])) {
-    
-                    foreach ($data['failedCourses'] as $i => $failedCourse) {
-    
-                        if ($i < 15) {
-                            $compute["carryover" . ($i + 1)] =
-                                $failedCourse;
-                        }
-                    }
-                }
+
+ 
         
-                $compute->sn = $serialNumber++;
-                
-                $compute->save();
-            }
+       
     
-            // ---------------------------------------------------------
-            // Final CGPA process
-            // ---------------------------------------------------------
-            $this->calculateFinalCgpa(
-                $acadSession,
-                $programme,
-                $level,
-                $semester,
-                $courseDuration
-            );
-    
-            // ---------------------------------------------------------
-            // Log activity
-            // ---------------------------------------------------------
-            if (auth()->check()) {
-    
-                \App\Models\LogActivity::create([
-                    'user_id' => auth()->id(),
-                    'ip_address' => request()->ip(),
-                    'activity' => "Student results for {$acadSession} {$programme} {$level} {$semester} computed by " .
-                        auth()->user()->last_name . ' ' .
-                        auth()->user()->first_name,
-                    'activity_date' => now(),
-                ]);
-            }
-    
-            return redirect()
-                ->route('result-compute')
-                ->with('success', 'Results Computed Successfully.');
-    
-        } catch (\Throwable $e) {
-    
-            Log::error('Second semester 300-level result computation failed.', [
-                'session' => $acadSession,
-                'programme' => $programme,
-                'level' => $level,
-                'semester' => $semester,
-                'error' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-            ]);
-    
-            return redirect()
-                ->back()
-                ->with(
-                    'error',
-                    'An error occurred while computing the result. Please check the log and try again.'
-                );
-        }
-    }
-    
-    
-        public function secondSemester300Two($acadSession, $programme, $level, $semester, Request $request)
-    {
-        try {
-    
-            Log::info('Starting second semester 300Two result computation...', [
-                'session' => $acadSession,
-                'programme' => $programme,
-                'level' => $level,
-                'semester' => $semester,
-            ]);
-    
-            $collegeInfo = AdministratorControl::first();
-    
-            // ---------------------------------------------------------
-            // Get course duration
-            // ---------------------------------------------------------
-            $courseStudy = CourseStudy::where('dept_name', $programme)->first();
-            $courseDuration = $courseStudy->dept_duration ?? 0;
-    
-            // ---------------------------------------------------------
-            // Check if result has already been computed
-            // ---------------------------------------------------------
-            $resultComputeExists = ResultCompute::where('semester', $semester)
-                ->where('class', $level)
-                ->where('session1', $acadSession)
-                ->where('course', $programme)
-                ->exists();
-    
-            if ($resultComputeExists) {
-                return redirect()->back()->with(
-                    'error',
-                    'The result has been computed already.'
-                );
-            }
-    
-            // ---------------------------------------------------------
-            // Get first semester results
-            // ---------------------------------------------------------
-            $stdGpaFirst = ResultCompute::where('semester', 'First')
-                ->where('class', $level)
-                ->where('session1', $acadSession)
-                ->where('course', $programme)
-                ->get();
-    
-            if ($stdGpaFirst->isEmpty()) {
-                return redirect()->back()->with(
-                    'error',
-                    'First semester results not available.'
-                );
-            }
-    
-            // ---------------------------------------------------------
-            // Map first semester by admission number
-            // ---------------------------------------------------------
-            $firstSemesterData = [];
-    
-            foreach ($stdGpaFirst as $first) {
-    
-                $admissionNo = trim((string) $first->admission_no);
-    
-                if ($admissionNo === '') {
-                    continue;
+        /**
+         * Second-semester result computation using the programme curriculum.
+         * Earlier semester grade points are recalculated from original score records;
+         * previously saved (possibly incorrect) cumulative units are not used.
+         */
+
+
+// Standalone method snippet; paste only the method into the ResultController class.
+
+ public function secondSemester300($acadSession, $programme, $level, $semester, Request $request)
+        {
+            try {
+                $level = (string) $level;
+                $semester = ucfirst(strtolower(trim((string) $semester)));
+                if ($semester !== 'Second') {
+                    throw new \RuntimeException('This method is for Second semester only.');
                 }
     
-                $firstSemesterData[$admissionNo] = [
-                    'gpa' => (float) ($first->gpa ?? 0),
-                    'totalFailedCourses' => (int) ($first->total_failed_course ?? 0),
-                    'totalCourseUnits' => (float) ($first->total_course_unit ?? 0),
-                    'totalGradePoints' => (float) ($first->total_grade_point ?? 0),
-                ];
-            }
-    
-            // ---------------------------------------------------------
-            // Get second semester results
-            // ---------------------------------------------------------
-            $results = Result::where('semester', $semester)
-                ->where('class', $level)
-                ->where('session1', $acadSession)
-                ->where('course', $programme)
-                ->get();
-    
-            if ($results->isEmpty()) {
-                return redirect()->back()->with(
-                    'error',
-                    'No results found.'
-                );
-            }
-    
-            // ---------------------------------------------------------
-            // Get grading system
-            // ---------------------------------------------------------
-            $grading = GradingSystem::first();
-    
-            if (!$grading) {
-                return redirect()->back()->with(
-                    'error',
-                    'The grading system has not been configured.'
-                );
-            }
-    
-            // ---------------------------------------------------------
-            // Grading structure
-            // ---------------------------------------------------------
-            $grades = [
-                [
-                    'min' => $grading->grade01,
-                    'max' => $grading->grade02,
-                    'unit' => $grading->unit01,
-                    'letter' => $grading->lgrade1
-                ],
-                [
-                    'min' => $grading->grade11,
-                    'max' => $grading->grade12,
-                    'unit' => $grading->unit02,
-                    'letter' => $grading->lgrade2
-                ],
-                [
-                    'min' => $grading->grade21,
-                    'max' => $grading->grade22,
-                    'unit' => $grading->unit03,
-                    'letter' => $grading->lgrade3
-                ],
-                [
-                    'min' => $grading->grade31,
-                    'max' => $grading->grade32,
-                    'unit' => $grading->unit04,
-                    'letter' => $grading->lgrade4
-                ],
-                [
-                    'min' => $grading->grade41,
-                    'max' => $grading->grade42,
-                    'unit' => $grading->unit05,
-                    'letter' => $grading->lgrade5
-                ],
-                [
-                    'min' => $grading->grade51,
-                    'max' => $grading->grade52,
-                    'unit' => $grading->unit06,
-                    'letter' => $grading->lgrade6
-                ],
-            ];
-    
-            $studentData = [];
-    
-            // =========================================================
-            // CALCULATE SECOND SEMESTER
-            // =========================================================
-            foreach ($results as $result) {
-    
-                // Always normalize admission number
-                $adm = trim((string) $result->admission_no);
-    
-                // -----------------------------------------------------
-                // Make sure first semester exists for this student
-                // -----------------------------------------------------
-                if (!isset($firstSemesterData[$adm])) {
-    
-                    Log::warning(
-                        'First semester result not found for student in secondSemester300Two.',
-                        [
-                            'admission_no' => $adm,
-                            'session' => $acadSession,
-                            'programme' => $programme,
-                            'level' => $level,
-                        ]
+                $programmeInfo = CourseStudy::where('dept_name', $programme)->first();
+                $duration = (int) ($programmeInfo->dept_duration ?? 0);
+                if (!in_array($duration, [2, 3], true)) {
+                    throw new \RuntimeException('Unsupported or missing programme duration.');
+                }
+                // Two-year programmes finish at 200; three-year programmes finish at 300.
+                // Retain the method name for compatibility with existing routes/callers.
+                $finalLevel = $duration === 2 ? '200' : '300';
+                if ($level !== $finalLevel) {
+                    throw new \RuntimeException(
+                        "For a {$duration}-year programme, final computation must use {$finalLevel} level Second semester."
                     );
+                }
+                $levels = $duration === 3 ? ['100', '200', '300'] : ['100', '200'];
+                $semesters = ['First', 'Second'];
     
-                    // Do not silently use GPA = 0
-                    continue;
+                if (ResultCompute::where('course', $programme)
+                    ->where('session1', $acadSession)
+                    ->where('class', $level)
+                    ->where('semester', 'Second')
+                    ->exists()) {
+                    return redirect()->back()->with(
+                        'error',
+                        "{$finalLevel} level Second semester has already been computed. Preview it or delete it before recomputing."
+                    );
                 }
     
-                // Use the matched first semester record
-                $first = $firstSemesterData[$adm];
+                $grading = GradingSystem::first();
+                if (!$grading) {
+                    throw new \RuntimeException('The grading system has not been configured.');
+                }
+                $grades = [
+                    ['min' => $grading->grade01, 'max' => $grading->grade02, 'point' => $grading->unit01, 'letter' => $grading->lgrade1],
+                    ['min' => $grading->grade11, 'max' => $grading->grade12, 'point' => $grading->unit02, 'letter' => $grading->lgrade2],
+                    ['min' => $grading->grade21, 'max' => $grading->grade22, 'point' => $grading->unit03, 'letter' => $grading->lgrade3],
+                    ['min' => $grading->grade31, 'max' => $grading->grade32, 'point' => $grading->unit04, 'letter' => $grading->lgrade4],
+                    ['min' => $grading->grade41, 'max' => $grading->grade42, 'point' => $grading->unit05, 'letter' => $grading->lgrade5],
+                    ['min' => $grading->grade51, 'max' => $grading->grade52, 'point' => $grading->unit06, 'letter' => $grading->lgrade6],
+                ];
     
-                $totalUnits = 0;
-                $totalPoints = 0;
-                $totalFailed = 0;
-                $totalPassed = 0;
+                // Ignore spaces/case differences in course codes (GHT 204 = GHT204).
+                // Only use this normalized value for matching, not for display/storage.
+                $normalize = static function ($code) {
+                    return strtoupper(preg_replace('/\\s+/', '', trim((string) $code)));
+                };
     
-                $failedCourses = [];
-                $courses = [];
+                // Fetch official curriculum once for every semester in this programme.
+                $curriculum = [];
+                $curriculumUnits = [];
+                foreach ($levels as $lvl) {
+                    foreach ($semesters as $sem) {
+                        $key = $lvl . ':' . $sem;
+                        $rows = Course::where('course', $programme)
+                            ->where('level', $lvl)
+                            ->where('semester', $sem)
+                            ->get();
+                        if ($rows->isEmpty()) {
+                            throw new \RuntimeException("Curriculum missing for {$lvl} {$sem} semester.");
+                        }
+                        $curriculum[$key] = [];
+                        $curriculumUnits[$key] = 0.0;
+                        foreach ($rows as $course) {
+                            $code = $normalize($course->course_code);
+                            $unit = (float) $course->course_unit;
+                            if ($code === '' || $unit <= 0 || isset($curriculum[$key][$code])) {
+                                throw new \RuntimeException("Invalid/duplicate curriculum course in {$lvl} {$sem} semester: {$code}.");
+                            }
+                            $curriculum[$key][$code] = [
+                                'code' => trim((string) $course->course_code),
+                                'subject' => (string) $course->course_title,
+                                'unit' => $unit,
+                            ];
+                            $curriculumUnits[$key] += $unit;
+                        }
+                        if (count($curriculum[$key]) > 19) {
+                            throw new \RuntimeException("{$lvl} {$sem} curriculum exceeds the 19 course columns in result_computes.");
+                        }
+                    }
+                }
     
-                // -----------------------------------------------------
-                // Process courses
-                // -----------------------------------------------------
-                for ($i = 1; $i <= 15; $i++) {
-    
-                    $score = $result->{"score$i"} ?? 0;
-                    $unit = (int) ($result->{"unit$i"} ?? 0);
-                    $title = trim($result->{"ctitle$i"} ?? '');
-                    $subject = trim($result->{"subject$i"} ?? '');
-    
-                    if (empty($title)) {
+                // Fetch original result entry (not result_computes) for all semesters.
+                $rawResults = Result::where('course', $programme)
+                    ->where('session1', $acadSession)
+                    ->whereIn('class', $levels)
+                    ->whereIn('semester', $semesters)
+                    ->get();
+                if ($rawResults->isEmpty()) {
+                    throw new \RuntimeException('No original student result entries were found.');
+                }
+                $byStudent = [];
+                foreach ($rawResults as $row) {
+                    $adm = trim((string) $row->admission_no);
+                    $key = (string) $row->class . ':' . ucfirst(strtolower((string) $row->semester));
+                    if ($adm === '' || !array_key_exists($key, $curriculum)) {
                         continue;
                     }
+                    if (isset($byStudent[$adm][$key])) {
+                        throw new \RuntimeException("Duplicate original result for {$adm}, {$key}.");
+                    }
+                    $byStudent[$adm][$key] = $row;
+                }
     
-                    $gradePoint = 0;
-                    $letter = 'F';
+                $currentKey = $finalLevel . ':Second';
+                $studentData = [];
+                foreach ($byStudent as $adm => $studentRows) {
+                    if (!isset($studentRows[$currentKey])) {
+                        continue; // Student belongs to another level; not in current computation.
+                    }
+                    $computed = [];
+                    $allPoints = 0.0;
+                    $allUnits = 0.0;
+                    $yearData = [];
     
-                    foreach ($grades as $g) {
+                    foreach ($levels as $lvl) {
+                        $yearPoints = 0.0;
+                        $yearUnits = 0.0;
+                        $yearFailed = 0;
+                        foreach ($semesters as $sem) {
+                            $key = $lvl . ':' . $sem;
+                            if (!isset($studentRows[$key])) {
+                                throw new \RuntimeException("Missing original result entry for {$adm}, {$lvl} {$sem} semester.");
+                            }
+                            $row = $studentRows[$key];
+                            $official = $curriculum[$key];
+                            $found = [];
+                            $courses = [];
+                            $points = 0.0;
+                            $failed = [];
+                            $passed = 0;
     
-                        if (
-                            $score >= $g['min'] &&
-                            $score <= $g['max']
-                        ) {
-                            $gradePoint = $g['unit'];
-                            $letter = $g['letter'];
-                            break;
+                            // Scan all original result-entry columns, not just slots 1-15.
+                            for ($slot = 1; $slot <= 50; $slot++) {
+                                $code = $normalize($row->{"ctitle{$slot}"} ?? '');
+                                if ($code === '') {
+                                    continue;
+                                }
+                                $rawScore = $row->{"score{$slot}"} ?? null;
+                                if (!isset($official[$code])) {
+                                    // Removed/obsolete course or old REPEAT placeholder.
+                                    // Exclude it entirely, even if a score was entered.
+                                    // The historical result entry remains untouched.
+                                    // Only courses in the CURRENT curriculum contribute
+                                    // to units, grade points, GPA and final CGPA.
+                                    continue;
+                                }
+                                if (isset($found[$code])) {
+                                    throw new \RuntimeException("Duplicate curriculum course {$code} for {$adm} ({$lvl} {$sem}).");
+                                }
+                                $found[$code] = true;
+                                if (!is_numeric($rawScore) || (float) $rawScore < 0 || (float) $rawScore > 100) {
+                                    throw new \RuntimeException("Invalid/missing score for {$adm}, {$lvl} {$sem}, {$code}.");
+                                }
+                                $score = (float) $rawScore;
+                                $gradePoint = null;
+                                $letter = 'F';
+                                foreach ($grades as $grade) {
+                                    if ($score >= (float) $grade['min'] && $score <= (float) $grade['max']) {
+                                        $gradePoint = (float) $grade['point'];
+                                        $letter = (string) $grade['letter'];
+                                        break;
+                                    }
+                                }
+                                if ($gradePoint === null) {
+                                    throw new \RuntimeException("Score {$score} not covered by grading scheme for {$adm}, {$code}.");
+                                }
+                                $course = $official[$code];
+                                // Preserve existing pass threshold (50) and zero grade points
+                                // for failed courses; denominator always includes all curriculum units.
+                                $earned = $score >= 50 ? $course['unit'] * $gradePoint : 0.0;
+                                $points += $earned;
+                                if ($score >= 50) {
+                                    $passed++;
+                                } elseif ($score > 0) {
+                                    $failed[] = $course['code'];
+                                }
+                                $courses[$code] = [
+                                    'subject' => $course['subject'],
+                                    'code' => $course['code'],
+                                    'unit' => $course['unit'],
+                                    'score' => $score,
+                                    'grade' => $letter,
+                                    'point' => $earned,
+                                ];
+                            }
+    
+                            // A curriculum course may not exist in an old result-entry
+                            // row because the curriculum was amended AFTER that row
+                            // was generated. Do not block computation or fabricate a
+                            // mark. Include the course's official units in the
+                            // denominator and treat its absent score as zero points.
+                            $missing = array_diff(array_keys($official), array_keys($found));
+                            foreach ($missing as $code) {
+                                $course = $official[$code];
+                                $courses[$code] = [
+                                    'subject' => $course['subject'],
+                                    'code' => $course['code'],
+                                    'unit' => $course['unit'],
+                                    'score' => 0,
+                                    'grade' => 'F',
+                                    'point' => 0.0,
+                                ];
+                            }
+                            if ($missing) {
+                                Log::warning('Curriculum courses absent from original result: counted as zero points', [
+                                    'admission_no' => $adm,
+                                    'level' => $lvl,
+                                    'semester' => $sem,
+                                    'courses' => array_values($missing),
+                                ]);
+                            }
+                            // Store current courses in official curriculum order.
+                            $ordered = [];
+                            foreach (array_keys($official) as $code) {
+                                $ordered[] = $courses[$code];
+                            }
+                            $units = $curriculumUnits[$key];
+                            $computed[$key] = [
+                                'courses' => $ordered,
+                                'units' => $units,
+                                'points' => $points,
+                                'failed' => $failed,
+                                'passed' => $passed,
+                                'gpa' => round($points / $units, 2),
+                            ];
+                            $yearPoints += $points;
+                            $yearUnits += $units;
+                            $yearFailed += count($failed);
                         }
+                        $yearData[$lvl] = [
+                            'units' => $yearUnits,
+                            'points' => $yearPoints,
+                            'failed' => $yearFailed,
+                            'cgpa' => round($yearPoints / $yearUnits, 2),
+                        ];
+                        $allPoints += $yearPoints;
+                        $allUnits += $yearUnits;
                     }
     
-                    $coursePoint = $unit * $gradePoint;
-    
-                    $totalUnits += $unit;
-    
-                    if ($score >= 50) {
-    
-                        $totalPassed++;
-                        $totalPoints += $coursePoint;
-    
-                    } else {
-    
-                        if ($score > 0) {
-    
-                            $totalFailed++;
-                            $failedCourses[] = $title;
-                        }
-                    }
-    
-                    $courses[] = [
-                        'subject' => $subject,
-                        'title' => $title,
-                        'unit' => $unit,
-                        'score' => $score,
-                        'grade' => $letter,
-                        'point' => $coursePoint,
+                    $first = $computed[$finalLevel . ':First'];
+                    $second = $computed[$finalLevel . ':Second'];
+                    $year = $yearData[$finalLevel];
+                    $overallCgpa = $allUnits > 0 ? round($allPoints / $allUnits, 2) : 0;
+                    $annualCgpa = $year['cgpa'];
+                    $studentData[$adm] = [
+                        'source' => $studentRows[$currentKey],
+                        'firstGpa' => $first['gpa'],
+                        'second' => $second,
+                        'year' => $year,
+                        'overallUnits' => $allUnits,
+                        'overallPoints' => $allPoints,
+                        'overallCgpa' => $overallCgpa,
+                        'yearData' => $yearData,
+                        'yearRemark' => $annualCgpa < 1.5
+                            ? 'Advised to withdraw'
+                            : ($year['failed'] > 3 ? 'Repeat' : 'No Remark'),
                     ];
                 }
     
-                // -----------------------------------------------------
-                // Second semester GPA
-                // -----------------------------------------------------
-                $gpa = $totalUnits > 0
-                    ? ($totalPoints / $totalUnits)
-                    : 0;
-    
-                $gpa = round($gpa, 2);
-    
-                // -----------------------------------------------------
-                // Combine first and second semester
-                // -----------------------------------------------------
-                $combinedUnits =
-                    $totalUnits +
-                    $first['totalCourseUnits'];
-    
-                $combinedPoints =
-                    $totalPoints +
-                    $first['totalGradePoints'];
-    
-                $combinedFailed =
-                    $totalFailed +
-                    $first['totalFailedCourses'];
-    
-                // -----------------------------------------------------
-                // Weighted CGPA
-                // -----------------------------------------------------
-                $cgpa = $combinedUnits > 0
-                    ? ($combinedPoints / $combinedUnits)
-                    : 0;
-    
-                $cgpa = round($cgpa, 2);
-    
-                // -----------------------------------------------------
-                // Combined remark
-                // -----------------------------------------------------
-                $combinedRemark = $cgpa < 1.5
-                    ? 'Advised to withdraw'
-                    : (
-                        $combinedFailed > 3
-                            ? 'Repeat'
-                            : 'No Remark'
-                    );
-    
-                // -----------------------------------------------------
-                // Store student data
-                // -----------------------------------------------------
-                $studentData[$adm] = [
-                    'info' => $result,
-    
-                    'courses' => $courses,
-    
-                    'gpa' => $gpa,
-    
-                    'cgpa' => $cgpa,
-    
-                    'totalUnits' => $totalUnits,
-    
-                    'totalPoints' => $totalPoints,
-    
-                    'totalFailed' => $totalFailed,
-    
-                    'failedCourses' => $failedCourses,
-    
-                    'remark' => $totalFailed > 0
-                        ? 'HAS CARRYOVER'
-                        : 'PASSED ALL',
-    
-                    'totalRemark' => $combinedRemark,
-    
-                    // First semester GPA
-                    'firstGpa' => $first['gpa'],
-    
-                    // Combined totals
-                    'combinedUnits' => $combinedUnits,
-    
-                    'combinedPoints' => $combinedPoints,
-    
-                    'combinedFailed' => $combinedFailed,
-                ];
-            }
-    
-            // =========================================================
-            // SAVE RESULTS
-            // =========================================================
-            $serialNumber = 1;
-            foreach ($studentData as $adm => $data) {
-    
-                $result = $data['info'];
-    
-                // -----------------------------------------------------
-                // Check duplicate student record
-                // -----------------------------------------------------
-                $existingRecord = ResultCompute::where(
-                        'admission_no',
-                        $adm
-                    )
-                    ->where('semester', $semester)
-                    ->where('session1', $acadSession)
-                    ->where('class', $level)
-                    ->where('course', $programme)
-                    ->exists();
-    
-                if ($existingRecord) {
-                    continue;
+                if (!$studentData) {
+                    throw new \RuntimeException("No {$finalLevel}-level Second semester students could be computed.");
                 }
     
-                $compute = new ResultCompute();
+                // All students have been validated before any database write.
+                DB::transaction(function () use ($studentData, $acadSession, $programme, $level, $semester, $levels) {
+                    $serial = 1;
+                    foreach ($studentData as $adm => $data) {
+                        $source = $data['source'];
+                        $second = $data['second'];
+                        $year = $data['year'];
+                        $record = new ResultCompute();
+                        $record->admission_no = $adm;
+                        $record->surname = $source->surname ?? '';
+                        $record->first_name = $source->first_name ?? '';
+                        $record->other_name = $source->other_name ?? '';
+                        $record->student_full_name = trim(implode(' ', array_filter([
+                            $record->surname, $record->first_name, $record->other_name,
+                        ], static fn ($v) => trim((string) $v) !== '')));
+                        $record->class = $level;
+                        $record->semester = $semester;
+                        $record->session1 = $acadSession;
+                        $record->course = $programme;
+                        $record->picture_dir = $source->picture_dir ?? '';
+                        $record->no_of_course = count($second['courses']);
+                        $record->total_course_unit = $second['units'];
+                        $record->total_grade_point = $second['points'];
+                        $record->total_failed_course = count($second['failed']);
+                        $record->gpa1 = $data['firstGpa'];
+                        $record->gpa = $second['gpa'];
+                        $record->gpa2 = $second['gpa'];
+                        $record->cgpa = $year['cgpa'];
+                        $record->all_total_course_unit = $year['units'];
+                        $record->all_total_grade_point = $year['points'];
+                        $record->all_total_failed_course = $year['failed'];
+                        $record->failed_course = implode(', ', $second['failed']);
+                        $record->remark = count($second['failed']) > 0 ? 'HAS CARRYOVER' : 'PASSED ALL';
+                        $record->total_remark = $data['yearRemark'];
     
-                // -----------------------------------------------------
-                // Student information
-                // -----------------------------------------------------
-                $compute->admission_no = $adm;
-    
-                $compute->surname = $result->surname ?? '';
-    
-                $compute->first_name = $result->first_name ?? '';
-    
-                $compute->other_name = $result->other_name ?? '';
-    
-                $compute->student_full_name = trim(
-                    ($result->surname ?? '') . ' ' .
-                    ($result->first_name ?? '') . ' ' .
-                    ($result->other_name ?? '')
-                );
-    
-                $compute->class = $result->class ?? '';
-    
-                $compute->semester = $semester;
-    
-                $compute->session1 = $acadSession;
-    
-                $compute->course = $programme;
-    
-                $compute->no_of_course = $result->no_of_course ?? 0;
-    
-                // -----------------------------------------------------
-                // Second semester totals
-                // -----------------------------------------------------
-                $compute->total_course_unit =
-                    $data['totalUnits'];
-    
-                $compute->total_grade_point =
-                    $data['totalPoints'];
-    
-                $compute->total_failed_course =
-                    $data['totalFailed'];
-    
-                // -----------------------------------------------------
-                // GPA
-                // -----------------------------------------------------
-                $compute->gpa1 =
-                    $data['firstGpa'];
-    
-                $compute->gpa =
-                    $data['gpa'];
-    
-                $compute->gpa2 =
-                    $data['gpa'];
-    
-                // -----------------------------------------------------
-                // CGPA
-                // -----------------------------------------------------
-                $compute->cgpa =
-                    $data['cgpa'];
-    
-                // -----------------------------------------------------
-                // Combined totals
-                // -----------------------------------------------------
-                $compute->all_total_failed_course =
-                    $data['combinedFailed'];
-    
-                $compute->all_total_course_unit =
-                    $data['combinedUnits'];
-    
-                $compute->all_total_grade_point =
-                    $data['combinedPoints'];
-    
-                // -----------------------------------------------------
-                // Remarks
-                // -----------------------------------------------------
-                $compute->failed_course =
-                    !empty($data['failedCourses'])
-                        ? implode(', ', $data['failedCourses'])
-                        : '';
-    
-                $compute->remark =
-                    $data['remark'];
-    
-                $compute->total_remark =
-                    $data['totalRemark'];
-    
-                // -----------------------------------------------------
-                // Save courses
-                // -----------------------------------------------------
-                foreach ($data['courses'] as $i => $course) {
-    
-                    $col = $i + 1;
-    
-                    if ($col > 19) {
-                        break;
-                    }
-    
-                    $compute["subject{$col}"] =
-                        $course['subject'] ?? '';
-    
-                    $compute["score{$col}"] =
-                        $course['score'] ?? 0;
-    
-                    $compute["unit{$col}"] =
-                        $course['unit'] ?? 0;
-    
-                    $compute["subjectgrade{$col}"] =
-                        $course['grade'] ?? 'F';
-    
-                    $compute["ctitle{$col}"] =
-                        $course['title'] ?? '';
-    
-                    $compute["ctotal{$col}"] =
-                        $course['point'] ?? 0;
-                }
-    
-                // -----------------------------------------------------
-                // Save carryover courses
-                // -----------------------------------------------------
-                if (!empty($data['failedCourses'])) {
-    
-                    foreach ($data['failedCourses'] as $i => $failedCourse) {
-    
-                        if ($i < 15) {
-                            $compute["carryover" . ($i + 1)] =
-                                $failedCourse;
+                        // Final CGPA fields are computed directly from original
+                        // semester entries + curriculum, not stale computed totals.
+                        foreach ($levels as $lvl) {
+                            // Store academic-year CGPA in matching level fields:
+                            // 100 -> cgpa1, 200 -> cgpa2, 300 -> cgpa3.
+                            $field = 'cgpa' . ((int) $lvl / 100);
+                            $record->{$field} = $data['yearData'][$lvl]['cgpa'];
                         }
+                        $record->total_cgpa = $data['overallCgpa'];
+                        $record->total_grade_point_new = $data['overallPoints'];
+                        $record->total_course_unit_new = $data['overallUnits'];
+    
+                        foreach ($second['courses'] as $index => $course) {
+                            $slot = $index + 1;
+                            $record->{"subject{$slot}"} = $course['subject'];
+                            $record->{"ctitle{$slot}"} = $course['code'];
+                            $record->{"unit{$slot}"} = $course['unit'];
+                            $record->{"score{$slot}"} = $course['score'];
+                            $record->{"subjectgrade{$slot}"} = $course['grade'];
+                            $record->{"ctotal{$slot}"} = $course['point'];
+                        }
+                        foreach (array_slice($second['failed'], 0, 15) as $index => $code) {
+                            $record->{'carryover' . ($index + 1)} = $code;
+                        }
+                        $record->sn = $serial++;
+                        $record->save();
                     }
-                }
     
-                // -----------------------------------------------------
-                // Serial number
-                // -----------------------------------------------------
-                $compute->sn = $serialNumber++;
+                    if (auth()->check()) {
+                        \App\Models\LogActivity::create([
+                            'user_id' => auth()->id(),
+                            'ip_address' => request()->ip(),
+                            'activity' => "Student results for {$acadSession} {$programme} {$level} {$semester} computed by "
+                                . auth()->user()->last_name . ' ' . auth()->user()->first_name,
+                            'activity_date' => now(),
+                        ]);
+                    }
+                });
     
-                $compute->save();
-            }
-    
-            // =========================================================
-            // FINAL CGPA PROCESS
-            // =========================================================
-            $this->calculateFinalCgpa(
-                $acadSession,
-                $programme,
-                $level,
-                $semester,
-                $courseDuration
-            );
-    
-            // =========================================================
-            // LOG ACTIVITY
-            // =========================================================
-            if (auth()->check()) {
-    
-                \App\Models\LogActivity::create([
-                    'user_id' => auth()->id(),
-                    'ip_address' => request()->ip(),
-                    'activity' =>
-                        "Student results for {$acadSession} {$programme} {$level} {$semester} computed by " .
-                        auth()->user()->last_name . ' ' .
-                        auth()->user()->first_name,
-                    'activity_date' => now(),
-                ]);
-            }
-    
-            return redirect()
-                ->route('result-compute')
-                ->with(
-                    'success',
-                    'Results Computed Successfully.'
-                );
-    
-        } catch (\Throwable $e) {
-    
-            Log::error(
-                'Second semester 300Two result computation failed.',
-                [
+                return redirect()->route('result-compute')
+                    ->with('success', "{$finalLevel}-level Second semester and final curriculum-based CGPA computed successfully.");
+            } catch (\Throwable $e) {
+                Log::error('secondSemester300 curriculum computation failed', [
                     'session' => $acadSession,
                     'programme' => $programme,
                     'level' => $level,
@@ -3715,18 +3036,380 @@ class ResultController extends Controller
                     'error' => $e->getMessage(),
                     'file' => $e->getFile(),
                     'line' => $e->getLine(),
-                ]
-            );
-    
-            return redirect()
-                ->back()
-                ->with(
-                    'error',
-                    'An error occurred while computing the result. Please check the log and try again.'
-                );
+                ]);
+                return redirect()->back()->with('error', $e instanceof \RuntimeException
+                    ? $e->getMessage()
+                    : 'Unable to compute the result. Check the application log.');
+            }
         }
-    }
 
+
+// Standalone method snippet; paste only this method into ResultController. Preserve the original method name secondSemester300Two.
+
+ public function secondSemester300Two($acadSession, $programme, $level, $semester, Request $request)
+        {
+            try {
+                $level = (string) $level;
+                $semester = ucfirst(strtolower(trim((string) $semester)));
+                if ($semester !== 'Second') {
+                    throw new \RuntimeException('This method is for Second semester only.');
+                }
+    
+                $programmeInfo = CourseStudy::where('dept_name', $programme)->first();
+                $duration = (int) ($programmeInfo->dept_duration ?? 0);
+                if (!in_array($duration, [2, 3], true)) {
+                    throw new \RuntimeException('Unsupported or missing programme duration.');
+                }
+                // Two-year programmes finish at 200; three-year programmes finish at 300.
+                // Retain the method name for compatibility with existing routes/callers.
+                $finalLevel = $duration === 2 ? '200' : '300';
+                if ($level !== $finalLevel) {
+                    throw new \RuntimeException(
+                        "For a {$duration}-year programme, final computation must use {$finalLevel} level Second semester."
+                    );
+                }
+                $levels = $duration === 3 ? ['100', '200', '300'] : ['100', '200'];
+                $semesters = ['First', 'Second'];
+    
+                if (ResultCompute::where('course', $programme)
+                    ->where('session1', $acadSession)
+                    ->where('class', $level)
+                    ->where('semester', 'Second')
+                    ->exists()) {
+                    return redirect()->back()->with(
+                        'error',
+                        "{$finalLevel} level Second semester has already been computed. Preview it or delete it before recomputing."
+                    );
+                }
+    
+                $grading = GradingSystem::first();
+                if (!$grading) {
+                    throw new \RuntimeException('The grading system has not been configured.');
+                }
+                $grades = [
+                    ['min' => $grading->grade01, 'max' => $grading->grade02, 'point' => $grading->unit01, 'letter' => $grading->lgrade1],
+                    ['min' => $grading->grade11, 'max' => $grading->grade12, 'point' => $grading->unit02, 'letter' => $grading->lgrade2],
+                    ['min' => $grading->grade21, 'max' => $grading->grade22, 'point' => $grading->unit03, 'letter' => $grading->lgrade3],
+                    ['min' => $grading->grade31, 'max' => $grading->grade32, 'point' => $grading->unit04, 'letter' => $grading->lgrade4],
+                    ['min' => $grading->grade41, 'max' => $grading->grade42, 'point' => $grading->unit05, 'letter' => $grading->lgrade5],
+                    ['min' => $grading->grade51, 'max' => $grading->grade52, 'point' => $grading->unit06, 'letter' => $grading->lgrade6],
+                ];
+    
+                // Ignore spaces/case differences in course codes (GHT 204 = GHT204).
+                // Only use this normalized value for matching, not for display/storage.
+                $normalize = static function ($code) {
+                    return strtoupper(preg_replace('/\\s+/', '', trim((string) $code)));
+                };
+    
+                // Fetch official curriculum once for every semester in this programme.
+                $curriculum = [];
+                $curriculumUnits = [];
+                foreach ($levels as $lvl) {
+                    foreach ($semesters as $sem) {
+                        $key = $lvl . ':' . $sem;
+                        $rows = Course::where('course', $programme)
+                            ->where('level', $lvl)
+                            ->where('semester', $sem)
+                            ->get();
+                        if ($rows->isEmpty()) {
+                            throw new \RuntimeException("Curriculum missing for {$lvl} {$sem} semester.");
+                        }
+                        $curriculum[$key] = [];
+                        $curriculumUnits[$key] = 0.0;
+                        foreach ($rows as $course) {
+                            $code = $normalize($course->course_code);
+                            $unit = (float) $course->course_unit;
+                            if ($code === '' || $unit <= 0 || isset($curriculum[$key][$code])) {
+                                throw new \RuntimeException("Invalid/duplicate curriculum course in {$lvl} {$sem} semester: {$code}.");
+                            }
+                            $curriculum[$key][$code] = [
+                                'code' => trim((string) $course->course_code),
+                                'subject' => (string) $course->course_title,
+                                'unit' => $unit,
+                            ];
+                            $curriculumUnits[$key] += $unit;
+                        }
+                        if (count($curriculum[$key]) > 19) {
+                            throw new \RuntimeException("{$lvl} {$sem} curriculum exceeds the 19 course columns in result_computes.");
+                        }
+                    }
+                }
+    
+                // Fetch original result entry (not result_computes) for all semesters.
+                $rawResults = Result::where('course', $programme)
+                    ->where('session1', $acadSession)
+                    ->whereIn('class', $levels)
+                    ->whereIn('semester', $semesters)
+                    ->get();
+                if ($rawResults->isEmpty()) {
+                    throw new \RuntimeException('No original student result entries were found.');
+                }
+                $byStudent = [];
+                foreach ($rawResults as $row) {
+                    $adm = trim((string) $row->admission_no);
+                    $key = (string) $row->class . ':' . ucfirst(strtolower((string) $row->semester));
+                    if ($adm === '' || !array_key_exists($key, $curriculum)) {
+                        continue;
+                    }
+                    if (isset($byStudent[$adm][$key])) {
+                        throw new \RuntimeException("Duplicate original result for {$adm}, {$key}.");
+                    }
+                    $byStudent[$adm][$key] = $row;
+                }
+    
+                $currentKey = $finalLevel . ':Second';
+                $studentData = [];
+                foreach ($byStudent as $adm => $studentRows) {
+                    if (!isset($studentRows[$currentKey])) {
+                        continue; // Student belongs to another level; not in current computation.
+                    }
+                    $computed = [];
+                    $allPoints = 0.0;
+                    $allUnits = 0.0;
+                    $yearData = [];
+    
+                    foreach ($levels as $lvl) {
+                        $yearPoints = 0.0;
+                        $yearUnits = 0.0;
+                        $yearFailed = 0;
+                        foreach ($semesters as $sem) {
+                            $key = $lvl . ':' . $sem;
+                            if (!isset($studentRows[$key])) {
+                                throw new \RuntimeException("Missing original result entry for {$adm}, {$lvl} {$sem} semester.");
+                            }
+                            $row = $studentRows[$key];
+                            $official = $curriculum[$key];
+                            $found = [];
+                            $courses = [];
+                            $points = 0.0;
+                            $failed = [];
+                            $passed = 0;
+    
+                            // Scan all original result-entry columns, not just slots 1-15.
+                            for ($slot = 1; $slot <= 50; $slot++) {
+                                $code = $normalize($row->{"ctitle{$slot}"} ?? '');
+                                if ($code === '') {
+                                    continue;
+                                }
+                                $rawScore = $row->{"score{$slot}"} ?? null;
+                                if (!isset($official[$code])) {
+                                    // Removed/obsolete course or old REPEAT placeholder.
+                                    // Exclude it entirely, even if a score was entered.
+                                    // The historical result entry remains untouched.
+                                    // Only courses in the CURRENT curriculum contribute
+                                    // to units, grade points, GPA and final CGPA.
+                                    continue;
+                                }
+                                if (isset($found[$code])) {
+                                    throw new \RuntimeException("Duplicate curriculum course {$code} for {$adm} ({$lvl} {$sem}).");
+                                }
+                                $found[$code] = true;
+                                if (!is_numeric($rawScore) || (float) $rawScore < 0 || (float) $rawScore > 100) {
+                                    throw new \RuntimeException("Invalid/missing score for {$adm}, {$lvl} {$sem}, {$code}.");
+                                }
+                                $score = (float) $rawScore;
+                                $gradePoint = null;
+                                $letter = 'F';
+                                foreach ($grades as $grade) {
+                                    if ($score >= (float) $grade['min'] && $score <= (float) $grade['max']) {
+                                        $gradePoint = (float) $grade['point'];
+                                        $letter = (string) $grade['letter'];
+                                        break;
+                                    }
+                                }
+                                if ($gradePoint === null) {
+                                    throw new \RuntimeException("Score {$score} not covered by grading scheme for {$adm}, {$code}.");
+                                }
+                                $course = $official[$code];
+                                // Preserve existing pass threshold (50) and zero grade points
+                                // for failed courses; denominator always includes all curriculum units.
+                                $earned = $score >= 50 ? $course['unit'] * $gradePoint : 0.0;
+                                $points += $earned;
+                                if ($score >= 50) {
+                                    $passed++;
+                                } elseif ($score > 0) {
+                                    $failed[] = $course['code'];
+                                }
+                                $courses[$code] = [
+                                    'subject' => $course['subject'],
+                                    'code' => $course['code'],
+                                    'unit' => $course['unit'],
+                                    'score' => $score,
+                                    'grade' => $letter,
+                                    'point' => $earned,
+                                ];
+                            }
+    
+                            // A curriculum course may not exist in an old result-entry
+                            // row because the curriculum was amended AFTER that row
+                            // was generated. Do not block computation or fabricate a
+                            // mark. Include the course's official units in the
+                            // denominator and treat its absent score as zero points.
+                            $missing = array_diff(array_keys($official), array_keys($found));
+                            foreach ($missing as $code) {
+                                $course = $official[$code];
+                                $courses[$code] = [
+                                    'subject' => $course['subject'],
+                                    'code' => $course['code'],
+                                    'unit' => $course['unit'],
+                                    'score' => 0,
+                                    'grade' => 'F',
+                                    'point' => 0.0,
+                                ];
+                            }
+                            if ($missing) {
+                                Log::warning('Curriculum courses absent from original result: counted as zero points', [
+                                    'admission_no' => $adm,
+                                    'level' => $lvl,
+                                    'semester' => $sem,
+                                    'courses' => array_values($missing),
+                                ]);
+                            }
+                            // Store current courses in official curriculum order.
+                            $ordered = [];
+                            foreach (array_keys($official) as $code) {
+                                $ordered[] = $courses[$code];
+                            }
+                            $units = $curriculumUnits[$key];
+                            $computed[$key] = [
+                                'courses' => $ordered,
+                                'units' => $units,
+                                'points' => $points,
+                                'failed' => $failed,
+                                'passed' => $passed,
+                                'gpa' => round($points / $units, 2),
+                            ];
+                            $yearPoints += $points;
+                            $yearUnits += $units;
+                            $yearFailed += count($failed);
+                        }
+                        $yearData[$lvl] = [
+                            'units' => $yearUnits,
+                            'points' => $yearPoints,
+                            'failed' => $yearFailed,
+                            'cgpa' => round($yearPoints / $yearUnits, 2),
+                        ];
+                        $allPoints += $yearPoints;
+                        $allUnits += $yearUnits;
+                    }
+    
+                    $first = $computed[$finalLevel . ':First'];
+                    $second = $computed[$finalLevel . ':Second'];
+                    $year = $yearData[$finalLevel];
+                    $overallCgpa = $allUnits > 0 ? round($allPoints / $allUnits, 2) : 0;
+                    $annualCgpa = $year['cgpa'];
+                    $studentData[$adm] = [
+                        'source' => $studentRows[$currentKey],
+                        'firstGpa' => $first['gpa'],
+                        'second' => $second,
+                        'year' => $year,
+                        'overallUnits' => $allUnits,
+                        'overallPoints' => $allPoints,
+                        'overallCgpa' => $overallCgpa,
+                        'yearData' => $yearData,
+                        'yearRemark' => $annualCgpa < 1.5
+                            ? 'Advised to withdraw'
+                            : ($year['failed'] > 3 ? 'Repeat' : 'No Remark'),
+                    ];
+                }
+    
+                if (!$studentData) {
+                    throw new \RuntimeException("No {$finalLevel}-level Second semester students could be computed.");
+                }
+    
+                // All students have been validated before any database write.
+                DB::transaction(function () use ($studentData, $acadSession, $programme, $level, $semester, $levels) {
+                    $serial = 1;
+                    foreach ($studentData as $adm => $data) {
+                        $source = $data['source'];
+                        $second = $data['second'];
+                        $year = $data['year'];
+                        $record = new ResultCompute();
+                        $record->admission_no = $adm;
+                        $record->surname = $source->surname ?? '';
+                        $record->first_name = $source->first_name ?? '';
+                        $record->other_name = $source->other_name ?? '';
+                        $record->student_full_name = trim(implode(' ', array_filter([
+                            $record->surname, $record->first_name, $record->other_name,
+                        ], static fn ($v) => trim((string) $v) !== '')));
+                        $record->class = $level;
+                        $record->semester = $semester;
+                        $record->session1 = $acadSession;
+                        $record->course = $programme;
+                        $record->picture_dir = $source->picture_dir ?? '';
+                        $record->no_of_course = count($second['courses']);
+                        $record->total_course_unit = $second['units'];
+                        $record->total_grade_point = $second['points'];
+                        $record->total_failed_course = count($second['failed']);
+                        $record->gpa1 = $data['firstGpa'];
+                        $record->gpa = $second['gpa'];
+                        $record->gpa2 = $second['gpa'];
+                        $record->cgpa = $year['cgpa'];
+                        $record->all_total_course_unit = $year['units'];
+                        $record->all_total_grade_point = $year['points'];
+                        $record->all_total_failed_course = $year['failed'];
+                        $record->failed_course = implode(', ', $second['failed']);
+                        $record->remark = count($second['failed']) > 0 ? 'HAS CARRYOVER' : 'PASSED ALL';
+                        $record->total_remark = $data['yearRemark'];
+    
+                        // Final CGPA fields are computed directly from original
+                        // semester entries + curriculum, not stale computed totals.
+                        foreach ($levels as $lvl) {
+                            // Store academic-year CGPA in matching level fields:
+                            // 100 -> cgpa1, 200 -> cgpa2, 300 -> cgpa3.
+                            $field = 'cgpa' . ((int) $lvl / 100);
+                            $record->{$field} = $data['yearData'][$lvl]['cgpa'];
+                        }
+                        $record->total_cgpa = $data['overallCgpa'];
+                        $record->total_grade_point_new = $data['overallPoints'];
+                        $record->total_course_unit_new = $data['overallUnits'];
+    
+                        foreach ($second['courses'] as $index => $course) {
+                            $slot = $index + 1;
+                            $record->{"subject{$slot}"} = $course['subject'];
+                            $record->{"ctitle{$slot}"} = $course['code'];
+                            $record->{"unit{$slot}"} = $course['unit'];
+                            $record->{"score{$slot}"} = $course['score'];
+                            $record->{"subjectgrade{$slot}"} = $course['grade'];
+                            $record->{"ctotal{$slot}"} = $course['point'];
+                        }
+                        foreach (array_slice($second['failed'], 0, 15) as $index => $code) {
+                            $record->{'carryover' . ($index + 1)} = $code;
+                        }
+                        $record->sn = $serial++;
+                        $record->save();
+                    }
+    
+                    if (auth()->check()) {
+                        \App\Models\LogActivity::create([
+                            'user_id' => auth()->id(),
+                            'ip_address' => request()->ip(),
+                            'activity' => "Student results for {$acadSession} {$programme} {$level} {$semester} computed by "
+                                . auth()->user()->last_name . ' ' . auth()->user()->first_name,
+                            'activity_date' => now(),
+                        ]);
+                    }
+                });
+    
+                return redirect()->route('result-compute')
+                    ->with('success', "{$finalLevel}-level Second semester and final curriculum-based CGPA computed successfully.");
+            } catch (\Throwable $e) {
+                Log::error('secondSemester300Two curriculum computation failed', [
+                    'session' => $acadSession,
+                    'programme' => $programme,
+                    'level' => $level,
+                    'semester' => $semester,
+                    'error' => $e->getMessage(),
+                    'file' => $e->getFile(),
+                    'line' => $e->getLine(),
+                ]);
+                return redirect()->back()->with('error', $e instanceof \RuntimeException
+                    ? $e->getMessage()
+                    : 'Unable to compute the result. Check the application log.');
+            }
+        }
+
+    
     public function calculateFinalCgpa($acadSession, $programme, $level, $semester, $courseDuration)
     {
         // Step 1: Get all the results for the students based on the session, level, and course

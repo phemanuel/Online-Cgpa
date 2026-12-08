@@ -205,12 +205,24 @@ Route::post('/reset-password', [CustomForgotPasswordController::class, 'resetPas
         ->name('course-edit');
         Route::put('course/edit/{id}', [CourseController::class, 'courseEditAction'])
         ->name('course-edit.action');
-        Route::get('course/delete/{id}', [CourseController::class, 'courseDelete'])
-        ->name('course-delete');
+        // Route::get('course/delete/{id}', [CourseController::class, 'courseDelete'])
+        // ->name('course-delete');
         Route::get('course/assign/{id}', [CourseController::class, 'courseAssign'])
         ->name('course-assign');
         Route::post('course/assign', [CourseController::class, 'courseAssignAction'])
         ->name('course-assign.action');
+
+        Route::post('/curriculum/duplicate', [CourseController::class, 'curriculumDuplicate'])
+            ->name('curriculum.duplicate');
+        Route::post('/curriculum/publish', [CourseController::class, 'curriculumPublish'])
+            ->name('curriculum.publish');
+        Route::post('/curriculum/unlock', [CourseController::class, 'curriculumUnlock'])
+        ->name('curriculum.unlock');
+        Route::post('/curriculum/republish', [CourseController::class, 'curriculumRepublish'])
+        ->name('curriculum.republish');
+        Route::delete('/curriculum/course/{id}', [CourseController::class, 'courseDelete'])
+            ->name('curriculum.course.destroy');
+
         //---------------
         Route::get('/print-score-sheet', [CourseController::class, 'printScoreSheet'])
         ->name('print-score-sheet');

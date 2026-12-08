@@ -2,17 +2,22 @@
 
 @section('pageTitle', 'Course Curriculum | OYSCOHEST Result Portal')
 @section('heading', 'Course Curriculum')
-@section('subtitle', 'Select a programme, level and semester to view its curriculum.')
+@section('subtitle', 'Find curricula by academic session or create the next session from an existing one.')
 
 @section('content')
 <style>
-    .oys-curriculum { --cc-green:#23643A; --cc-dark:#174A2A; --cc-burgundy:#641510; --cc-gold:#D5AA43; --cc-muted:#657467; --cc-border:#e0e9e2; width:100%; max-width:1120px; margin:0 auto; padding:0 0 48px; color:#263c2b; }
+    .oys-curriculum { --cc-green:#23643A; --cc-dark:#174A2A; --cc-burgundy:#641510; --cc-gold:#D5AA43; --cc-muted:#657467; --cc-border:#e0e9e2; width:100%; max-width:1450px; margin:0 auto; padding:0 0 48px; color:#263c2b; }
     .oys-curriculum, .oys-curriculum * { box-sizing:border-box; }
     .oys-curriculum .cc-eyebrow { display:flex; align-items:center; gap:9px; margin-bottom:8px; font-size:11px; font-weight:800; letter-spacing:1.2px; text-transform:uppercase; color:var(--cc-green); }
     .oys-curriculum .cc-eyebrow:before { content:''; width:17px; height:3px; border-radius:5px; background:var(--cc-gold); }
     .oys-curriculum .cc-title { margin:0 0 7px; font-size:clamp(23px,3vw,31px); font-weight:800; color:#233a2b; line-height:1.25; }
     .oys-curriculum .cc-subtitle { margin:0 0 26px; font-size:13px; line-height:1.8; color:var(--cc-muted); }
     .oys-curriculum .cc-card { border:1px solid var(--cc-border); border-radius:16px; background:#fff; overflow:hidden; box-shadow:0 9px 28px rgba(25,70,40,.05); }
+    .oys-curriculum .cc-card-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; align-items:stretch; }
+    .oys-curriculum .cc-card-layout > .cc-card { min-width:0; display:flex; flex-direction:column; }
+    .oys-curriculum .cc-card-layout > .cc-card > form { flex:1; display:flex; flex-direction:column; min-height:0; }
+    .oys-curriculum .cc-card-layout > .cc-card > form > .cc-body { flex:1; }
+    .oys-curriculum .cc-card-layout .cc-card-header { min-height:107px; }
     .oys-curriculum .cc-card-header { display:flex; align-items:center; gap:14px; padding:23px 27px; border-bottom:1px solid #e8eee9; background:linear-gradient(105deg,#fff 40%,#f4faf6); }
     .oys-curriculum .cc-card-icon { height:47px; width:47px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:12px; background:#eaf5ed; color:var(--cc-green); font-size:20px; }
     .oys-curriculum .cc-card-header h2 { margin:0 0 5px; font-size:17px; font-weight:800; color:#263d2d; }
@@ -49,13 +54,14 @@
     .oys-curriculum .cc-close { width:33px; height:33px; flex:none; display:grid; place-items:center; border:1px solid #dce7df; border-radius:8px; background:white; color:#3b4c40; cursor:pointer; }
     .oys-curriculum .cc-dialog-body { padding:23px 24px; display:grid; gap:17px; }
     .oys-curriculum .cc-dialog-footer { padding:17px 24px; display:flex; justify-content:flex-end; gap:11px; border-top:1px solid var(--cc-border); }
+    @media(max-width:1050px) { .oys-curriculum .cc-card-layout { grid-template-columns:1fr; } .oys-curriculum .cc-card-layout .cc-card-header { min-height:0; } }
     @media(max-width:700px) { .oys-curriculum .cc-grid { grid-template-columns:1fr; gap:18px; } .oys-curriculum .cc-body { padding:21px; } .oys-curriculum .cc-card-header { padding:20px; } .oys-curriculum .cc-footer { padding:19px 21px; flex-direction:column; align-items:stretch; } .oys-curriculum .cc-footer .cc-button { width:100%; } }
 </style>
 
 <div class="oys-curriculum" id="courseCurriculumPage">
     <div class="cc-eyebrow">Academic Setup</div>
     <h1 class="cc-title">Course Curriculum</h1>
-    <p class="cc-subtitle">Choose a programme, academic level and semester to view its courses, or register a new programme.</p>
+    <p class="cc-subtitle">Choose a programme, academic session, level and semester, or copy a whole programme curriculum into the next session.</p>
 
     @if(session('success'))
         <div class="cc-alert cc-alert--success" role="status">{{ session('success') }}</div>
@@ -67,12 +73,13 @@
         <div class="cc-alert cc-alert--error" role="alert">Please review the fields below and correct any errors.</div>
     @endif
 
+    <div class="cc-card-layout">
     <div class="cc-card">
         <div class="cc-card-header">
             <div class="cc-card-icon"><i class="fas fa-book-open" aria-hidden="true"></i></div>
             <div>
                 <h2>Find Course Curriculum</h2>
-                <p>Select the programme, level and semester to preview the course list.</p>
+                <p>Only courses belonging to the selected academic session will be shown.</p>
             </div>
         </div>
 
@@ -92,6 +99,24 @@
                         <button type="button" class="cc-inline-action" id="openCreateProgramme"><i class="fas fa-plus-circle" aria-hidden="true"></i> Create Programme</button>
                     </div>
 
+                    <div class="cc-field">
+                        <label class="cc-label" for="acadSession">Academic Session <span class="cc-required">*</span></label>
+                        <select name="acadSession" id="acadSession" class="cc-select @error('acadSession') cc-invalid @enderror" required>
+                            <option value="">Select academic session</option>
+                            @php
+                                $knownSessions = collect($availableSessions ?? [])->filter()->values()->all();
+                                $startYear = 2018;
+                                $endYear = (int) date('Y') + 1;
+                                for ($year=$startYear; $year<=$endYear; $year++) $knownSessions[] = $year.'/'.($year+1);
+                                $knownSessions = array_unique($knownSessions);
+                                rsort($knownSessions);
+                            @endphp
+                            @foreach($knownSessions as $sessionOption)
+                                <option value="{{ $sessionOption }}" {{ old('acadSession', request('acadSession')) == $sessionOption ? 'selected' : '' }}>{{ $sessionOption }}</option>
+                            @endforeach
+                        </select>
+                        @error('acadSession') <span class="cc-error">{{ $message }}</span> @enderror
+                    </div>
                     <div class="cc-field">
                         <label class="cc-label" for="stdLevel">Academic Level <span class="cc-required">*</span></label>
                         <select name="stdLevel" id="stdLevel" class="cc-select @error('stdLevel') cc-invalid @enderror" required>
@@ -114,10 +139,49 @@
                 </div>
             </div>
             <div class="cc-footer">
-                <div class="cc-note"><i class="fas fa-info-circle" aria-hidden="true"></i>Select all three fields to preview the curriculum.</div>
+                <div class="cc-note"><i class="fas fa-info-circle" aria-hidden="true"></i>Select the academic session and programme before viewing courses.</div>
                 <button type="submit" class="cc-button"><i class="fas fa-eye" aria-hidden="true"></i> Preview Curriculum <i class="fas fa-arrow-right" aria-hidden="true"></i></button>
             </div>
         </form>
+    </div>
+
+    <div class="cc-card">
+        <div class="cc-card-header">
+            <div class="cc-card-icon"><i class="fas fa-copy" aria-hidden="true"></i></div>
+            <div>
+                <h2>Copy Curriculum to the Next Session</h2>
+                <p>Copies every level and semester in one programme. Existing course records and instructor assignments remain unchanged.</p>
+            </div>
+        </div>
+        <form action="{{ route('curriculum.duplicate') }}" method="POST" id="copyCurriculumForm">
+            @csrf
+            <div class="cc-body"><div class="cc-grid">
+                <div class="cc-field cc-field--wide">
+                    <label class="cc-label" for="copyProgramme">Programme <span class="cc-required">*</span></label>
+                    <select name="programme" id="copyProgramme" class="cc-select" required><option value="">Select programme</option>
+                    @foreach($programmes as $d)
+                        <option value="{{ $d->department }}" {{ old('programme') === $d->department ? 'selected' : '' }}>{{ $d->department }}</option>
+                    @endforeach
+                    </select>
+                </div>
+                <div class="cc-field"><label class="cc-label" for="sourceSession">Copy From <span class="cc-required">*</span></label>
+                    <select name="sourceSession" id="sourceSession" class="cc-select" required><option value="">Select existing session</option>
+                    @foreach(($availableSessions ?? []) as $ss)
+                        <option value="{{ $ss }}" {{ old('sourceSession') === $ss ? 'selected' : '' }}>{{ $ss }}</option>
+                    @endforeach
+                    </select>
+                    @error('sourceSession')<span class="cc-error">{{ $message }}</span>@enderror
+                </div>
+                <div class="cc-field"><label class="cc-label" for="targetSession">Copy To <span class="cc-required">*</span></label>
+                    <input class="cc-input" type="text" name="targetSession" id="targetSession" value="{{ old('targetSession') }}" placeholder="e.g. 2026/2027" pattern="20[0-9]{2}/20[0-9]{2}" required>
+                    @error('targetSession')<span class="cc-error">{{ $message }}</span>@enderror
+                </div>
+            </div>
+            <div class="cc-help"><i class="fas fa-shield-alt"></i><div>The destination must be the immediately following academic session and must not already contain courses for this programme. The copy is all-or-nothing and does not copy instructor assignments.</div></div>
+            </div>
+            <div class="cc-footer"><div class="cc-note">Review and adjust the new curriculum after copying.</div><button class="cc-button" type="submit"><i class="fas fa-copy"></i> Copy Curriculum</button></div>
+        </form>
+    </div>
     </div>
 
     <div class="cc-help"><i class="fas fa-lightbulb" aria-hidden="true"></i><div>To create a programme, use <strong>Create Programme</strong>. The new programme is saved using the existing programme registration endpoint.</div></div>
@@ -169,6 +233,21 @@
     'use strict';
     var root = document.getElementById('courseCurriculumPage');
     if (!root) return;
+    var sourceSession = root.querySelector('#sourceSession');
+    var targetSession = root.querySelector('#targetSession');
+    if (sourceSession && targetSession) {
+        sourceSession.addEventListener('change', function () {
+            var match = /^(20\d{2})\/(20\d{2})$/.exec(sourceSession.value);
+            if (match && !targetSession.value.trim()) {
+                var nextYear = Number(match[1]) + 1;
+                targetSession.value = nextYear + '/' + (nextYear + 1);
+            }
+        });
+    }
+    var duplicateForm = root.querySelector('#copyCurriculumForm');
+    if (duplicateForm) duplicateForm.addEventListener('submit', function (event) {
+        if (!window.confirm('Copy the entire selected programme curriculum into the next academic session? Existing target data will not be changed.')) event.preventDefault();
+    });
     var modal = root.querySelector('#createProgrammeModal');
     var open = root.querySelector('#openCreateProgramme');
     if (!modal || !open) return;

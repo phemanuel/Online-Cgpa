@@ -81,19 +81,39 @@
         <div>
             <div class="oc-kicker">Academic Management</div>
             <h1>Course Curriculum</h1>
-            <p class="oc-sub">{{ $programme }} · {{ $studentLevel }} Level · {{ ucfirst(strtolower($semester)) }} Semester</p>
+            <p class="oc-sub">{{ $programme }} · {{ $studentLevel }} Level · {{ ucfirst(strtolower($semester)) }} Semester · {{ $acadSession }}</p>
         </div>
         <div class="oc-actions">
+            <span class="oc-tag {{ $curriculumStatus === 'draft' ? 'oc-tag-assigned' : 'oc-tag-unassigned' }}">Curriculum: {{ $curriculumStatus === 'correction' ? 'Unlocked for Correction' : ucfirst($curriculumStatus) }}</span>
+            @if($curriculumStatus === 'draft')
+                <form action="{{ route('curriculum.publish') }}" method="POST" onsubmit="return confirm('Publish and lock this entire programme curriculum for {{ $acadSession }}? You will no longer be able to add, edit or remove courses in this session.');">
+                    @csrf
+                    <input type="hidden" name="programme" value="{{ $programme }}">
+                    <input type="hidden" name="acadSession" value="{{ $acadSession }}">
+                    <button type="submit" class="oc-btn oc-btn-outline"><i class="fas fa-lock"></i> Publish Curriculum</button>
+                </form>
+            @endif
+            @if($curriculumStatus === 'published' && (int) auth()->user()->user_type_status === 1)
+                <button type="button" class="oc-btn oc-btn-outline" data-oc-open="ocUnlockCurriculum"><i class="fas fa-lock-open"></i> Unlock for Correction</button>
+            @elseif($curriculumStatus === 'correction' && (int) auth()->user()->user_type_status === 1)
+                <button type="button" class="oc-btn oc-btn-primary" data-oc-open="ocRepublishCurriculum"><i class="fas fa-lock"></i> Republish</button>
+            @endif
             <a href="{{ route('course-setup') }}" class="oc-btn oc-btn-outline"><i class="fas fa-arrow-left"></i> Back to Curriculum</a>
             <button type="button" class="oc-btn oc-btn-outline" id="ocPrintAll"><i class="fas fa-print"></i> Print All</button>
             <button type="button" class="oc-btn oc-btn-outline" data-oc-open="ocPrintSheet"><i class="fas fa-file-pdf"></i> Print Imputation Sheet</button>
+            @if($curriculumStatus === 'draft' || ($curriculumStatus === 'correction' && (int) auth()->user()->user_type_status === 1) || $curriculumStatus === 'legacy')
             <button type="button" class="oc-btn oc-btn-primary" data-oc-open="ocAddCourse"><i class="fas fa-plus-circle"></i> Add Course</button>
+            @endif
         </div>
     </div>
 
     @if(session('success'))<div class="oc-notice oc-success" role="status">{{ session('success') }}</div>@endif
     @if(session('error'))<div class="oc-notice oc-error" role="alert">{{ session('error') }}</div>@endif
     @if($errors->any())<div class="oc-notice oc-error" role="alert">Please correct the highlighted fields below. @if($errors->has('courseTitle') || $errors->has('courseCode') || $errors->has('courseUnit'))The Add Course form has been reopened.@endif</div>@endif
+    @if($curriculumStatus === 'correction')
+        <div class="oc-notice oc-success"><i class="fas fa-unlock"></i> Correction mode is active for the whole {{ $programme }} curriculum in {{ $acadSession }}. Changes are logged. If result records exist, only course-title corrections are allowed; adding, deleting, changing codes or units is blocked.</div>
+    @endif
+
 
     @php
         $totalUnits = $courses->sum(fn ($c) => (float) $c->course_unit);
@@ -106,7 +126,7 @@
 
     <div class="oc-card">
         <div class="oc-card-top">
-            <div><h2>Course List</h2><p>Review course details, manage assignments and update records.</p></div>
+            <div><h2>Course List — {{ $acadSession }}</h2><p>Review course details, manage assignments and update records.</p></div>
             <div class="oc-search"><i class="fas fa-search"></i><input type="search" id="searchInput" placeholder="Search courses or instructors" aria-label="Search courses or instructors" autocomplete="off"></div>
         </div>
         <div class="oc-table-scroll" tabindex="0" aria-label="Scrollable course list">
@@ -128,8 +148,14 @@
                         </td>
                         <td><a href="{{ route('course-assign', ['id' => $c->id]) }}" class="oc-btn oc-btn-small oc-btn-outline"><i class="fas {{ $c->instructor ? 'fa-exchange-alt' : 'fa-user-plus' }}"></i> {{ $c->instructor ? 'Re-assign' : 'Assign' }}</a></td>
                         <td><div class="oc-row-actions">
+                            @if($curriculumStatus === 'draft' || ($curriculumStatus === 'correction' && (int) auth()->user()->user_type_status === 1) || $curriculumStatus === 'legacy')
                             <a href="{{ route('course-edit', ['id' => $c->id]) }}" class="oc-btn oc-btn-small oc-btn-outline" aria-label="Edit {{ $c->course_code }}" title="Edit course"><i class="fas fa-edit"></i></a>
-                            <a href="{{ route('course-delete', ['id' => $c->id]) }}" class="oc-btn oc-btn-small oc-btn-danger" onclick="return confirm('Are you sure you want to delete this course?');" aria-label="Delete {{ $c->course_code }}" title="Delete course"><i class="fas fa-trash-alt"></i></a>
+                            <form action="{{ route('curriculum.course.destroy', ['id' => $c->id]) }}" method="POST" onsubmit="return confirm('Delete {{ $c->course_code }} from the {{ $acadSession }} curriculum?');" style="display:inline-flex;margin:0;">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="oc-btn oc-btn-small oc-btn-danger" aria-label="Delete {{ $c->course_code }}" title="Delete course"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                            @else <span class="oc-tag oc-tag-unassigned">Locked</span> @endif
                         </div></td>
                     </tr>
                 @empty
@@ -144,7 +170,7 @@
 
     {{-- This printable table retains the original set of seven data columns. --}}
     <div id="allCoursesTable" hidden>
-        <h3>{{ $programme }} {{ $studentLevel }} Level Course List for {{ $semester }} Semester</h3>
+        <h3>{{ $programme }} {{ $studentLevel }} Level Course List for {{ $semester }} Semester · {{ $acadSession }}</h3>
         <table>
             <thead><tr><th>#</th><th>Course Title</th><th>Course Code</th><th>Course Unit</th><th>Programme</th><th>Level</th><th>Assigned Status</th></tr></thead>
             <tbody>
@@ -173,9 +199,7 @@
                 <div class="oc-field"><label for="ocProgramme">Programme</label><select name="programme" id="ocProgramme" required><option value="{{ $programme }}">{{ $programme }}</option></select>@error('programme')<span class="oc-validation">{{ $message }}</span>@enderror</div>
                 <div class="oc-field"><label for="ocLevel">Academic Level</label><select name="stdLevel" id="ocLevel" required><option value="{{ $studentLevel }}">{{ $studentLevel }}</option></select>@error('stdLevel')<span class="oc-validation">{{ $message }}</span>@enderror</div>
                 <div class="oc-field"><label for="ocSemester">Semester</label><select name="semester" id="ocSemester" required><option value="{{ $semester }}">{{ $semester }}</option></select>@error('semester')<span class="oc-validation">{{ $message }}</span>@enderror</div>
-                <div class="oc-field"><label for="ocAcadSession">Academic Session</label><select name="acadSession" id="ocAcadSession" required>
-                    @for($year=2018; $year <= (int) date('Y'); $year++)<option value="{{ $year }}/{{ $year + 1 }}" @selected(old('acadSession') === ($year . '/' . ($year + 1)))>{{ $year }}/{{ $year + 1 }}</option>@endfor
-                </select>@error('acadSession')<span class="oc-validation">{{ $message }}</span>@enderror</div>
+                <div class="oc-field"><label for="ocAcadSession">Academic Session</label><input type="text" name="acadSession" id="ocAcadSession" value="{{ $acadSession }}" readonly required></div>
                 <div class="oc-field wide"><label for="ocCourseTitle">Course Title</label><input id="ocCourseTitle" type="text" name="courseTitle" value="{{ old('courseTitle') }}" required>@error('courseTitle')<span class="oc-validation">{{ $message }}</span>@enderror</div>
                 <div class="oc-field"><label for="ocCourseCode">Course Code</label><input id="ocCourseCode" type="text" name="courseCode" value="{{ old('courseCode') }}" required>@error('courseCode')<span class="oc-validation">{{ $message }}</span>@enderror</div>
                 <div class="oc-field"><label for="ocCourseUnit">Course Unit</label><input id="ocCourseUnit" type="text" name="courseUnit" value="{{ old('courseUnit') }}" required>@error('courseUnit')<span class="oc-validation">{{ $message }}</span>@enderror</div>
@@ -184,11 +208,41 @@
         </form>
     </dialog>
 
+    @if((int) auth()->user()->user_type_status === 1)
+    <dialog class="oc-modal" id="ocUnlockCurriculum" aria-labelledby="unlockCurriculumTitle">
+        <form action="{{ route('curriculum.unlock') }}" method="POST">
+            @csrf
+            <input type="hidden" name="programme" value="{{ $programme }}">
+            <input type="hidden" name="acadSession" value="{{ $acadSession }}">
+            <div class="oc-modal-head"><h2 id="unlockCurriculumTitle">Unlock Published Curriculum</h2><button type="button" class="oc-close" data-oc-close aria-label="Close">&times;</button></div>
+            <div class="oc-modal-body">
+                <p>Unlocks the entire {{ $programme }} curriculum for {{ $acadSession }}. Every correction will be logged. Changes that could affect existing scores remain blocked.</p>
+                <div class="oc-field"><label for="ocUnlockReason">Reason for unlocking</label><textarea id="ocUnlockReason" name="reason" rows="4" minlength="10" maxlength="1000" required style="width:100%;border:1px solid #d9e4dc;border-radius:9px;padding:12px;">{{ old('reason') }}</textarea></div>
+            </div>
+            <div class="oc-modal-foot"><button type="button" class="oc-btn oc-btn-outline" data-oc-close>Cancel</button><button type="submit" class="oc-btn oc-btn-primary">Unlock for Correction</button></div>
+        </form>
+    </dialog>
+    <dialog class="oc-modal" id="ocRepublishCurriculum" aria-labelledby="republishCurriculumTitle">
+        <form action="{{ route('curriculum.republish') }}" method="POST">
+            @csrf
+            <input type="hidden" name="programme" value="{{ $programme }}">
+            <input type="hidden" name="acadSession" value="{{ $acadSession }}">
+            <div class="oc-modal-head"><h2 id="republishCurriculumTitle">Republish Curriculum</h2><button type="button" class="oc-close" data-oc-close aria-label="Close">&times;</button></div>
+            <div class="oc-modal-body">
+                <p>Confirm that all corrections are complete. Republish to lock this programme's curriculum again.</p>
+                <div class="oc-field"><label for="ocRepublishReason">Summary of corrections</label><textarea id="ocRepublishReason" name="reason" rows="4" minlength="10" maxlength="1000" required style="width:100%;border:1px solid #d9e4dc;border-radius:9px;padding:12px;"></textarea></div>
+            </div>
+            <div class="oc-modal-foot"><button type="button" class="oc-btn oc-btn-outline" data-oc-close>Cancel</button><button type="submit" class="oc-btn oc-btn-primary">Confirm &amp; Republish</button></div>
+        </form>
+    </dialog>
+    @endif
+
     <dialog class="oc-modal" id="ocPrintSheet" aria-labelledby="ocPrintSheetTitle">
         <form action="{{ route('print-score-sheet') }}" method="GET" target="_blank">
             <input type="hidden" name="programme" value="{{ $programme }}">
             <input type="hidden" name="studentLevel" value="{{ $studentLevel }}">
             <input type="hidden" name="semester" value="{{ $semester }}">
+            <input type="hidden" name="acadSession" value="{{ $acadSession }}">
             <div class="oc-modal-head"><h2 id="ocPrintSheetTitle">Generate Imputation Sheet</h2><button type="button" class="oc-close" data-oc-close aria-label="Close">&times;</button></div>
             <div class="oc-modal-body"><div class="oc-field"><label for="ocAdmissionYear">Admission Year</label><select name="admission_year" id="ocAdmissionYear" required><option value="">Select Admission Year</option>@for($year=2018; $year <= (int) date('Y'); $year++)<option value="{{ $year }}">{{ $year }}</option>@endfor</select></div></div>
             <div class="oc-modal-foot"><button type="button" class="oc-btn oc-btn-outline" data-oc-close>Cancel</button><button type="submit" class="oc-btn oc-btn-primary"><i class="fas fa-file-pdf"></i> Generate PDF</button></div>
@@ -206,7 +260,9 @@
     const dialogs = {
         ocAddCourse: page.querySelector('#ocAddCourse'),
         ocPrintSheet: page.querySelector('#ocPrintSheet'),
-        ocInstructorDetails: page.querySelector('#ocInstructorDetails')
+        ocInstructorDetails: page.querySelector('#ocInstructorDetails'),
+        ocUnlockCurriculum: page.querySelector('#ocUnlockCurriculum'),
+        ocRepublishCurriculum: page.querySelector('#ocRepublishCurriculum')
     };
     function openDialog(dialog) {
         if (!dialog) return;

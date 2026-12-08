@@ -66,7 +66,7 @@
             <h1>Course Assignment</h1>
             <p class="ca-desc">View course information and assign or change the responsible instructor.</p>
         </div>
-        <a class="ca-back" href="{{ route('course-list', ['programme' => $course->course, 'stdLevel' => $course->level, 'semester' => $course->semester]) }}">
+        <a class="ca-back" href="{{ route('course-list', ['programme' => $course->course, 'stdLevel' => $course->level, 'semester' => $course->semester, 'acadSession' => $course->session1]) }}">
             <i class="fas fa-arrow-left" aria-hidden="true"></i> Back to Course List
         </a>
     </div>
@@ -86,7 +86,7 @@
                 <div class="ca-icon"><i class="fas fa-user-tie" aria-hidden="true"></i></div>
                 <div>
                     <h2>Instructor Assignment</h2>
-                    <p>Assign an instructor for the selected student admission year.</p>
+                    <p>Assign an instructor to this course in its academic session.</p>
                 </div>
             </div>
             @if(!empty($courseInfo))
@@ -131,18 +131,12 @@
 
                 <hr class="ca-divider">
                 <h3 class="ca-section-heading"><i class="fas fa-user-plus" aria-hidden="true"></i> {{ !empty($courseInfo) ? 'Update Assignment' : 'Assign Instructor' }}</h3>
-                <p class="ca-section-caption">Select the relevant admission year and the instructor responsible for this course.</p>
+                <p class="ca-section-caption">The academic session comes from the selected curriculum course record.</p>
                 <div class="ca-fields">
                     <div class="ca-field">
-                        <label for="ca-acad-session">Student Admission Year <span class="ca-required">*</span></label>
-                        <span class="ca-help">Admission cohort whose results will be processed.</span>
-                        <select name="acadSession" id="ca-acad-session" class="ca-control @error('acadSession') is-invalid @enderror" required>
-                            <option value="">Select Admission Year</option>
-                            @for($year = 2018; $year <= (int) date('Y'); $year++)
-                                <option value="{{ $year }}/{{ $year + 1 }}" @selected(old('acadSession') === $year . '/' . ($year + 1))>{{ $year }}/{{ $year + 1 }}</option>
-                            @endfor
-                        </select>
-                        @error('acadSession') <span class="ca-error" role="alert">{{ $message }}</span> @enderror
+                        <label for="ca-acad-session">Academic Session</label>
+                        <span class="ca-help">Fixed to this course curriculum.</span>
+                        <input name="acadSession" id="ca-acad-session" class="ca-control" value="{{ $course->session1 }}" readonly>
                     </div>
                     <div class="ca-field">
                         <label for="ca-instructor">Instructor <span class="ca-required">*</span></label>
@@ -172,7 +166,7 @@
             <input type="hidden" name="courseUnit" value="{{ $course->course_unit }}">
             <input type="hidden" name="assignId" value="{{ $course->id }}">
             <div class="ca-formactions">
-                <p class="ca-note"><i class="fas fa-info-circle" aria-hidden="true"></i> Review the selected admission year and instructor before saving.</p>
+                <p class="ca-note"><i class="fas fa-info-circle" aria-hidden="true"></i> Instructor assignments do not transfer when a curriculum is duplicated.</p>
                 <button class="ca-submit" type="submit"><i class="fas fa-save" aria-hidden="true"></i> {{ !empty($courseInfo) ? 'Update Assignment' : 'Assign Instructor' }}</button>
             </div>
         </form>

@@ -50,7 +50,7 @@
         <div>
             <div class="ce-kicker">Course Management</div>
             <h1>Edit Course</h1>
-            <p class="ce-subtitle">Update the course details and save your changes to the academic curriculum.</p>
+            <p class="ce-subtitle">Update course information within its existing academic session. Placement cannot be changed.</p>
         </div>
         <a class="ce-back" href="{{ route('course-setup') }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to Courses</a>
     </div>
@@ -111,18 +111,7 @@
                         <label for="ce-session"><i class="fas fa-calendar-check" aria-hidden="true"></i> Academic Session</label>
                         <div class="ce-select-wrap">
                             <select class="ce-input @error('acadSession') is-invalid @enderror" name="acadSession" id="ce-session" required>
-                                @php
-                                    $selectedSession = old('acadSession', $course->session1);
-                                    $sessionOptions = [];
-                                    if (filled($selectedSession)) $sessionOptions[] = $selectedSession;
-                                    for ($year = 2018; $year <= (int) date('Y'); $year++) {
-                                        $sessionOptions[] = $year . '/' . ($year + 1);
-                                    }
-                                    $sessionOptions = array_unique($sessionOptions);
-                                @endphp
-                                @foreach($sessionOptions as $sessionOption)
-                                    <option value="{{ $sessionOption }}" {{ (string) $selectedSession === (string) $sessionOption ? 'selected' : '' }}>{{ $sessionOption }}</option>
-                                @endforeach
+                                <option value="{{ $course->session1 }}" selected>{{ $course->session1 }}</option>
                             </select>
                         </div>
                         @error('acadSession')<span class="ce-error" role="alert">{{ $message }}</span>@enderror
@@ -150,7 +139,7 @@
                 </div>
             </div>
             <div class="ce-actions">
-                <span class="ce-hint"><i class="fas fa-info-circle" aria-hidden="true"></i> Review the information before saving.</span>
+                <span class="ce-hint"><i class="fas fa-info-circle" aria-hidden="true"></i> Changes to courses found in historical results are restricted.</span>
                 <button type="submit" class="ce-primary"><i class="fas fa-save" aria-hidden="true"></i> Update Course</button>
             </div>
         </form>

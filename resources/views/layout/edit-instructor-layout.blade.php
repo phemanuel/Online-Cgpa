@@ -1,614 +1,292 @@
-<!DOCTYPE html>
-<html lang="en">
+@extends('layouts.other-pages')
 
+@section('pageTitle', 'Edit Instructor | OYSCOHEST E-Result Portal')
+@section('heading', 'Edit Instructor')
+@section('subtitle', 'Manage instructor details, department and access permissions.')
+@section('headerCaption', 'Instructor Management')
 
-<!-- basic-form.html  21 Nov 2019 03:54:41 GMT -->
-<head>
-  <meta charset="UTF-8">
-  <meta content="width=device-width, initial-scale=1, maximum-scale=1, shrink-to-fit=no" name="viewport">
-  <title>E-Result :: Edit User</title>
-  <!-- General CSS Files -->
-  <link rel="stylesheet" href="{{asset('dashboard/assets/css/app.min.css')}}">
-  <!-- Template CSS -->
-  <link rel="stylesheet" href="{{asset('dashboard/assets/css/style.css')}}">
-  <link rel="stylesheet" href="{{asset('dashboard/assets/css/components.css')}}">
-  <!-- Custom style CSS -->
-  <link rel="stylesheet" href="{{asset('dashboard/assets/css/custom.css')}}">
-  <link rel='shortcut icon' type='image/x-icon' href="{{asset('dashboard/assets/img/favicon.png')}}" />
-  <style>
-    /* Success Alert */
-    .alert.alert-success {
-        background-color: #28a745; /* Green background color */
-        color: #fff; /* White text color */
-        padding: 10px; /* Padding around the text */
-        border-radius: 5px; /* Rounded corners */
-    }
-
-    /* Error Alert */
-    .alert.alert-danger {
-        background-color: #dc3545; /* Red background color */
-        color: #fff; /* White text color */
-        padding: 10px; /* Padding around the text */
-        border-radius: 5px; /* Rounded corners */
-    }
+@push('styles')
+<style>
+    .eu-page { --eu-green:#23643A; --eu-maroon:#641510; --eu-gold:#D5AA43; --eu-border:#e5e9e7; --eu-muted:#64716b; color:#233029; }
+    .eu-page *, .eu-page *::before, .eu-page *::after {box-sizing:border-box}
+    .eu-page .eu-top {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+    .eu-page .eu-kicker {display:block;color:var(--eu-green);font-size:11px;text-transform:uppercase;letter-spacing:1.5px;font-weight:800;margin-bottom:5px}
+    .eu-page .eu-title {font-size:25px;line-height:1.3;font-weight:800;color:#1c3025;margin:0}
+    .eu-page .eu-subtitle {margin:5px 0 0;color:var(--eu-muted);font-size:13px}
+    .eu-page .eu-links {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+    .eu-page .eu-btn {border:1px solid var(--eu-border);background:white;border-radius:9px;color:#34443b;padding:10px 14px;display:inline-flex;gap:8px;align-items:center;font-size:13px;font-weight:700;text-decoration:none;cursor:pointer;transition:.2s}
+    .eu-page .eu-btn:hover {border-color:var(--eu-green);color:var(--eu-green);text-decoration:none}
+    .eu-page .eu-btn-primary {background:var(--eu-green);color:#fff;border-color:var(--eu-green);padding:12px 24px}
+    .eu-page .eu-btn-primary:hover {background:#194c2c;color:white;border-color:#194c2c}
+    .eu-page .eu-layout {display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start}
+    .eu-page .eu-card {background:#fff;border:1px solid var(--eu-border);border-radius:15px;box-shadow:0 6px 24px rgba(19,46,29,.035);overflow:hidden;margin-bottom:20px}
+    .eu-page .eu-card-head {padding:18px 23px;border-bottom:1px solid var(--eu-border);display:flex;gap:12px;align-items:center}
+    .eu-page .eu-head-icon {height:38px;width:38px;flex:none;display:grid;place-items:center;background:#edf5ef;color:var(--eu-green);border-radius:10px;font-size:16px}
+    .eu-page .eu-card-head h3 {margin:0;color:#24362b;font-weight:800;font-size:15px}
+    .eu-page .eu-card-head p {margin:3px 0 0;color:var(--eu-muted);font-size:12px}
+    .eu-page .eu-card-body {padding:23px}
+    .eu-page .eu-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 18px}
+    .eu-page .eu-field {min-width:0}
+    .eu-page .eu-field.full {grid-column:1/-1}
+    .eu-page .eu-label {display:block;font-size:12px;font-weight:750;color:#33473a;margin-bottom:8px}
+    .eu-page .eu-input {display:block;width:100%!important;max-width:none!important;height:43px;border:1px solid #dce4df;border-radius:9px;background:#fff;color:#253a2c;padding:10px 12px;box-shadow:none;font-size:13px;text-align:left}
+    .eu-page .eu-input:focus {outline:0;border-color:var(--eu-green);box-shadow:0 0 0 3px rgba(35,100,58,.1)}
+    .eu-page .eu-input[disabled] {background:#f5f7f6;color:#758079;cursor:not-allowed}
+    .eu-page .eu-help {font-size:11px;color:var(--eu-muted);margin-top:6px;line-height:1.6}
+    .eu-page .eu-error {display:block;color:#b42318;font-size:11px;margin-top:5px}
+    .eu-page .eu-password {display:flex;align-items:stretch}
+    .eu-page .eu-password .eu-input {border-radius:9px 0 0 9px}
+    .eu-page .eu-show {border:1px solid #dce4df;border-left:0;background:#f7f9f8;color:var(--eu-green);border-radius:0 9px 9px 0;padding:0 13px;font-size:12px;font-weight:800;cursor:pointer}
+    .eu-page .eu-alert {padding:12px 15px;border-radius:9px;font-size:13px;margin-bottom:17px}
+    .eu-page .eu-alert-success {background:#eaf6ed;border:1px solid #b7dfc3;color:#23643A}
+    .eu-page .eu-alert-error {background:#fff0ee;border:1px solid #f3c1bc;color:#8a251b}
+    .eu-page .eu-group {padding:20px 23px;border-bottom:1px solid var(--eu-border)}
+    .eu-page .eu-group:last-child {border-bottom:0}
+    .eu-page .eu-group-top {display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+    .eu-page .eu-group-title {font-size:13px;font-weight:800;color:#284332;margin:0}
+    .eu-page .eu-group-count {font-size:10px;color:#7b867e;background:#f2f5f3;border-radius:20px;padding:4px 9px}
+    .eu-page .eu-permissions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .eu-page .eu-permission {display:flex;align-items:center;gap:12px;border:1px solid #e5eae7;border-radius:10px;padding:12px;cursor:pointer;margin:0;min-width:0;transition:.15s}
+    .eu-page .eu-permission:hover {border-color:#9bc5a9;background:#fbfdfa}
+    .eu-page .eu-permission:has(input:checked) {border-color:#9fcab0;background:#f2f9f4}
+    .eu-page .eu-permission input {height:17px;width:17px;flex:none;accent-color:var(--eu-green);margin:0}
+    .eu-page .eu-permission i {width:18px;text-align:center;color:var(--eu-green);flex:none}
+    .eu-page .eu-permission span {font-size:12px;font-weight:700;color:#3c4d42;line-height:1.4}
+    .eu-page .eu-actions {padding:18px 23px;display:flex;justify-content:flex-end;align-items:center;gap:12px;background:#fafcfb;border-top:1px solid var(--eu-border)}
+    .eu-page .eu-aside-profile {padding:24px;text-align:center}
+    .eu-page .eu-avatar {display:grid;place-items:center;width:68px;height:68px;border-radius:16px;background:#eaf2ed;color:var(--eu-green);font-size:26px;margin:0 auto 12px;font-weight:800}
+    .eu-page .eu-person {font-size:16px;font-weight:800;margin:0 0 4px;color:#24392b;overflow-wrap:anywhere}
+    .eu-page .eu-person-email {font-size:12px;color:#78847d;overflow-wrap:anywhere;margin:0}
+    .eu-page .eu-pill {display:inline-block;margin-top:14px;padding:5px 12px;border-radius:30px;font-size:11px;font-weight:800;background:#edf7f0;color:var(--eu-green)}
+    .eu-page .eu-pill.inactive {background:#fff1ef;color:#9d302a}
+    .eu-page .eu-aside-notes {padding:18px 22px;border-top:1px solid var(--eu-border);background:#fdfdfc}
+    .eu-page .eu-aside-notes h4 {font-size:12px;margin:0 0 8px;font-weight:800;color:#324b37}
+    .eu-page .eu-aside-notes p {font-size:12px;line-height:1.7;color:#68786d;margin:0}
+    .eu-page .eu-required {color:var(--eu-maroon)}
+    @media (max-width:1100px) {.eu-page .eu-layout {grid-template-columns:minmax(0,1fr)}}
+    @media (max-width:640px) {.eu-page .eu-grid,.eu-page .eu-permissions {grid-template-columns:1fr}.eu-page .eu-card-body,.eu-page .eu-group {padding:17px}.eu-page .eu-card-head {padding:16px}.eu-page .eu-title {font-size:21px}.eu-page .eu-actions {padding:16px}}
 </style>
-<style type="text/css">
-.style2 {
-	color: #006600;
-	font-weight: bold;
-}
-.style3 {font-weight: bold}
-.style7 {color: #0000FF; font-weight: bold; }
-</style>
-</head>
+@endpush
 
-<body>
-  <!-- <div class="loader"></div> -->
-  <div id="app">
-    <div class="main-wrapper main-wrapper-1">
-      <div class="navbar-bg"></div>
-      <nav class="navbar navbar-expand-lg main-navbar sticky">
-        <div class="form-inline mr-auto">
-          <ul class="navbar-nav mr-3">
-            <li><a href="#" data-toggle="sidebar" class="nav-link nav-link-lg
-									collapse-btn"> <i data-feather="align-justify"></i></a></li>
-            <li><a href="#" class="nav-link nav-link-lg fullscreen-btn">
-                <i data-feather="maximize"></i>
-              </a></li>
-           
-          </ul>
-        </div><ul class="navbar-nav navbar-right">        
-          <li class="dropdown"><a href="#" data-toggle="dropdown"
-              class="nav-link dropdown-toggle nav-link-lg nav-link-user"> <img alt="image" src="{{ asset('profile_pictures/'. auth()->user()->image) }}" alt="Profile Picture"
-                class="user-img-radious-style"> <span class="d-sm-none d-lg-inline-block"></span></a>
-            <div class="dropdown-menu dropdown-menu-right pullDown">
-              <div class="dropdown-title">Hello {{auth()->user()->first_name}}</div> 
-              <a href="{{ route('admin-account-setting', ['id' => auth()->user()->id]) }}" class="dropdown-item has-icon"> <i class="fas fa-cog"></i>
-                Account Settings
-              </a>
-              <div class="dropdown-divider"></div>
-              <a href="{{route('logout')}}" class="dropdown-item has-icon text-danger"> <i class="fas fa-sign-out-alt"></i>
-                Logout
-              </a>
-            </div>
-          </li>
-        </ul>
-      </nav>
-      <div class="main-sidebar sidebar-style-2">
-        <aside id="sidebar-wrapper">
-          <div class="sidebar-brand">
-            <a href="{{route('dashboard')}}"> <img alt="image" src="{{asset('dashboard/assets/img/logo.png')}}" class="header-logo" /> <span
-                class="logo-name">E-Result</span>
-            </a>
-          </div>
-          @include('partials.sidebar')
-        </aside>
-      </div>
-      <!-- Main Content -->
-      <div class="main-content">
-        <section class="section">
-          <div class="section-body">
-          <div class="row">
-                    <div class="col-12">
-                      <nav aria-label="breadcrumb">
-                        <ol class="breadcrumb bg-dark text-white-all d-flex justify-content-between overflow-auto" style="white-space: nowrap;">
-                  @if(auth()->user()->user_type_status == 1)
-                  <li class="breadcrumb-item active">
-                    <a href="{{route('admin-dashboard')}}"><i class="fas fa-home"></i> Dashboard</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('class-list')}}"><i class="fas fa-chalkboard-teacher"></i> Class List</a>
-                  </li>
-                  <li class="breadcrumb-item dropdown" aria-current="page">
-                    <a href="{{route('student-menu')}}"><i class="fas fa-user-graduate"></i> Student</a>         
-                  </li>
-                  <li class="breadcrumb-item" aria-current="page">
-                    <a href="{{route('result-menu')}}"><i class="fas fa-poll"></i> Result</a>                   
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('course-setup')}}"><i class="fas fa-book"></i> Course</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('hod-setup')}}"><i class="fas fa-user-tie"></i> HOD</a>
-                  </li>        
-                  <li class="breadcrumb-item">
-                    <a href="{{route('grading')}}"><i class="fas fa-clipboard-list"></i> Grading System</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('score-sheet')}}"><i class="fas fa-file-alt"></i> Score Sheet</a>
-                  </li>     
-                  <li class="breadcrumb-item">
-                    <a href="{{route('transcript-request')}}"><i class="fas fa-file-signature"></i> Transcript Request</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{ route('admin-account-setting', ['id' => auth()->user()->id]) }}"><i class="fas fa-cogs"></i> Account Setting</a>
-                  </li>   
-                  <li class="breadcrumb-item">
-                    <a href="{{route('user-menu')}}"><i class="fas fa-users"></i> Users</a>
-                  </li> 
-                  @elseif(auth()->user()->user_type_status == 2)
-                  <li class="breadcrumb-item active">
-                    <a href="{{route('admin-dashboard')}}"><i class="fas fa-home"></i> Dashboard</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('class-list')}}"><i class="fas fa-chalkboard-teacher"></i> Class List</a>
-                  </li>
-                  <li class="breadcrumb-item" aria-current="page">
-                    <a href="{{route('student-menu')}}"><i class="fas fa-user-graduate"></i> Student</a>         
-                  </li>
-                  <li class="breadcrumb-item" aria-current="page">
-                    <a href="{{route('result-menu')}}"><i class="fas fa-poll"></i> Result</a>                   
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('course-setup')}}"><i class="fas fa-book"></i> Course</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('hod-setup')}}"><i class="fas fa-user-tie"></i> HOD</a>
-                  </li>        
-                  <li class="breadcrumb-item">
-                    <a href="{{route('grading')}}"><i class="fas fa-clipboard-list"></i> Grading System</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('score-sheet')}}"><i class="fas fa-file-alt"></i> Score Sheet</a>
-                  </li>     
-                  <li class="breadcrumb-item">
-                    <a href="{{route('transcript-request')}}"><i class="fas fa-file-signature"></i> Transcript Request</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{ route('admin-account-setting', ['id' => auth()->user()->id]) }}"><i class="fas fa-cogs"></i> Account Setting</a>
-                  </li>   
-                  <li class="breadcrumb-item">
-                    <a href="{{route('user-menu')}}"><i class="fas fa-users"></i> Users</a>
-                  </li> 
-                  @elseif(auth()->user()->user_type_status == 3)
-                  <li class="breadcrumb-item active">
-                    <a href="{{route('admin-dashboard')}}"><i class="fas fa-home"></i> Dashboard</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('class-list')}}"><i class="fas fa-chalkboard-teacher"></i> Class List</a>
-                  </li>                  
-                  <li class="breadcrumb-item" aria-current="page">
-                    <a href="{{route('result-menu')}}"><i class="fas fa-poll"></i> Result</a>                   
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{route('course-setup')}}"><i class="fas fa-book"></i> Course</a>
-                  </li> 
-                  <li class="breadcrumb-item">
-                    <a href="{{ route('admin-account-setting', ['id' => auth()->user()->id]) }}"><i class="fas fa-cogs"></i> Account Setting</a>
-                  </li>
-                  @elseif(auth()->user()->user_type_status == 4)
-                  <li class="breadcrumb-item active">
-                    <a href="{{route('admin-dashboard')}}"><i class="fas fa-home"></i> Dashboard</a>
-                  </li>                  
-                  <li class="breadcrumb-item" aria-current="page">
-                    <a href="{{route('student-result')}}"><i class="fas fa-poll"></i> Result</a>                   
-                  </li>                   
-                  <li class="breadcrumb-item">
-                    <a href="{{route('user-request')}}"><i class="fas fa-file-signature"></i> Request Transcript</a>
-                  </li>
-                  <li class="breadcrumb-item">
-                    <a href="{{ route('account-setting', ['id' => auth()->user()->id]) }}"><i class="fas fa-cogs"></i> Account Setting</a>
-                  </li>   
-                  <li class="breadcrumb-item">
-                    <a href="{{route('contact-us')}}"><i class="fas fa-mail"></i> Contact Us</a>
-                  </li> 
-                  @endif
-                        </ol>
-                      </nav>
-                    </div>
-                  </div>
-            <div class="row">
-              <div class="col-12 col-md-6 col-lg-6">
-                <div class="card">
-                  <div class="card-header">
-                  <h4>Edit Instructor | <a href="{{route('instructors')}}">Instructors List</a></h4>
-                  </div>
-                  @if(session('success'))
-                    <div class="alert alert-success">
-                      {{ session('success') }}
-                    </div>
-                  @elseif(session('error'))
-                    <div class="alert alert-danger">
-                      {{ session('error') }}
-                    </div>
-                    @endif	
-                  <div class="card-body">
-                  <form action="{{ route('edit-instructor.action', ['id' => $user->id]) }}" method="post" enctype="multipart/form-data">
-                    @csrf
-                    @method('PUT')
-                    <div class="form-group">
-                        <label>User Status</label>
-                        <select name="user_status" id="" class="form-control" required>
-                            <option value="Active" {{ $user->user_status == 'Active' ? 'selected' : '' }}>Active</option>
-                            <option value="Inactive" {{ $user->user_status == 'Inactive' ? 'selected' : '' }}>Inactive</option>                            
-                        </select>
-                    </div>
-                @error('user_status')
-                    <span class="invalid-feedback">{{ $message }}</span>
-                @enderror
-
-                    <div class="form-group">
-                        <label>User Type</label>
-                        <select name="userType" id="" class="form-control" required>
-                            <!-- <option value="Superadmin" {{ $user->user_type == 'Superadmin' ? 'selected' : '' }}>Superadmin</option>
-                            <option value="Admin" {{ $user->user_type == 'Admin' ? 'selected' : '' }}>Admin</option> -->
-                            <option value="Instructor" {{ $user->user_type == 'Instructor' ? 'selected' : '' }}>Instructor</option>
-                            <!-- <option value="Student" {{ $user->user_type == 'Student' ? 'selected' : '' }}>Student</option> -->
-                        </select>
-                    </div>
-                @error('userType')
-                    <span class="invalid-feedback">{{ $message }}</span>
-                @enderror
-
-                @if($user->user_type_status == 3)
-                <div class="form-group">
-                    <label>Department</label>
-                    <select name="department" id="department" class="form-control">
-                        @if(isset($user->department))
-                            <option value="{{ $user->department }}" selected>{{ $user->department }}</option>
-                        @endif
-                        @foreach($allDepartment as $d)
-                            @if(!isset($user->department) || $user->department !== $d->dept_name)
-                                <option value="{{ $d->dept_name }}">{{ $d->dept_name }}</option>
-                            @endif
-                        @endforeach
-                    </select>
-                </div>
-                @endif
-                @error('department')
-                    <span class="invalid-feedback">{{ $message }}</span>
-                @enderror
-
-                    <div class="form-group">
-                        <label>Email Address</label>
-                        <input type="email" class="form-control" name="email" value="{{ old('email', $user->email) }}" disabled>
-                    </div>
-                    @error('email')
-                        <span class="invalid-feedback">{{ $message }}</span>
-                    @enderror
-
-                    <div class="form-group">
-                        <label>Last Name</label>
-                        <input type="text" class="form-control" name="last_name" value="{{ old('last_name', $user->last_name) }}" required>
-                    </div>
-                    @error('last_name')
-                        <span class="invalid-feedback">{{ $message }}</span>
-                    @enderror
-
-                    <div class="form-group">
-                        <label>First Name</label>
-                        <input type="text" class="form-control" name="first_name" value="{{ old('first_name', $user->first_name) }}" required>
-                    </div>
-                    @error('first_name')
-                        <span class="invalid-feedback">{{ $message }}</span>
-                    @enderror
-
-                    <div class="form-group">
-                    <label>Phone No</label>
-                    <input type="text" class="form-control" name="phone_no" value="{{ old('first_name', $user->phone_no) }}" required>
-                    </div>
-                    @error('phone_no')
-                        <span class="invalid-feedback">{{ $message }}</span>
-                    @enderror
-
-                    <div class="form-group">
-                        <label>Password <span style="color:red;">(Leave blank if you are not changing the password.)</span></label>
-                        <input type="password" class="form-control" name="password" value="" autocomplete="new-password">
-                    </div>
-                    @error('password')
-                        <span class="invalid-feedback">{{ $message }}</span>
-                    @enderror
-
-                    <div class="form-group">
-                        <label>Confirm Password</label>
-                        <input type="password" class="form-control" name="password_confirmation" value="">
-                    </div>
-
-                    <div class="form-group">
-                    <label>Profile Picture <span style="color:red;">(Leave blank if you are not uploading image.)</span></label>
-                    <input type="file" class="form-control" name="image">
-                    </div>
-                    @error('image')
-                        <span class="invalid-feedback">{{ $message }}</span>
-                    @enderror
-                    <hr>
-                    <h5>User Roles</h5>
-                    <span class="style2">Module</span> : <span class="style7">Sub-module</span>
-                    <table width="516" class="table table-bordered">
-                        <tr>
-                            <td width="31">
-                                <input type="checkbox" name="classList" id="classList" {{ $user->class_list ? 'checked' : '' }} />
-                            </td>
-                            <td width="214">
-                                <span class="style2"><i class="fas fa-list"></i> ClassList</span>
-                            </td>
-                            <td width="42">
-                                <input name="courseSetup" type="checkbox" class="style3" id="courseSetup" {{ $user->course_setup ? 'checked' : '' }} />
-                            </td>
-                            <td width="209">
-                                <span class="style2"><i class="fas fa-cogs"></i> Course Setup</span>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td>
-                                <input type="checkbox" name="scoreSheet" id="scoreSheet" {{ $user->score_sheet ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style2"><i class="fas fa-chart-bar"></i> Score Sheet</span>
-                            </td>
-                            <!-- <td>
-                                <input name="gradingSystem" type="checkbox" id="gradingSystem" {{ $user->grading_system ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style2"><i class="fas fa-ruler"></i> Grading System</span>
-                            </td> -->
-                        </tr>
-                        <!-- <tr>
-                            <td>
-                                <input type="checkbox" name="transcript" id="transcript" {{ $user->transcript ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style2"><i class="fas fa-file-signature"></i> Transcript Request</span>
-                            </td>
-                            <td>
-                                <input name="hodSetup" type="checkbox" id="hodSetup" {{ $user->hod_setup ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style2"><i class="fas fa-user-tie"></i> Hod Setup</span>
-                            </td>
-                        </tr> -->
-                        <tr>
-                            <td>
-                                <input type="checkbox" name="result" id="result" {{ $user->result ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style2"><i class="fas fa-file-alt"></i> Result Module</span>
-                            </td>
-                            <td>
-                                <input type="checkbox" name="accessSetup" id="accessSetup" {{ $user->access_setup ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style2"><i class="fas fa-unlock"></i> Access Setup</span>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td>
-                                <input type="checkbox" name="resultEntry" id="resultEntry" {{ $user->result_entry ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-keyboard"></i> Result Entry</span>
-                            </td>
-                            <!-- <td>
-                                <input type="checkbox" name="admins" id="admins" {{ $user->admins ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-user-shield"></i> Admins</span>
-                            </td> -->
-                            <td>
-                                <input type="checkbox" name="instructors" id="instructors" {{ $user->instructors ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-chalkboard-teacher"></i> Instructors</span>
-                            </td>
-                        </tr>
-                        <tr>
-                            <!-- <td>
-                                <input type="checkbox" name="resultCompute" id="resultCompute" {{ $user->result_compute ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-calculator"></i> Result Compute</span>
-                            </td>
-                            <td>
-                                <input type="checkbox" name="instructors" id="instructors" {{ $user->instructors ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-chalkboard-teacher"></i> Instructors</span>
-                            </td> -->
-                        </tr>
-                        <tr>
-                            <!-- <td>
-                                <input type="checkbox" name="semesterResult" id="semesterResult" {{ $user->semester_result ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-clipboard"></i> Semester Result</span>
-                            </td>
-                            <td>
-                                <input type="checkbox" name="students" id="students" {{ $user->students ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-user-graduate"></i> Students</span>
-                            </td> -->
-                        </tr>
-                        <tr>
-                            <!-- <td>
-                                <input type="checkbox" name="semesterSummary" id="semesterSummary" {{ $user->semester_summary ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-chart-line"></i> Semester Result Summary</span>
-                            </td>
-                            <td>&nbsp;</td>
-                            <td>&nbsp;</td> -->
-                        </tr>
-                        <tr>
-                            <!-- <td>
-                                <input type="checkbox" name="cgpaSummary" id="cgpaSummary" {{ $user->cgpa_summary ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-graduation-cap"></i> CGPA Summary</span>
-                            </td>
-                            <td>&nbsp;</td>
-                            <td>&nbsp;</td> -->
-                        </tr>
-                        <tr>
-                            <!-- <td>
-                                <input type="checkbox" name="studentTranscript" id="studentTranscript" {{ $user->student_transcript ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-file-signature"></i> Transcript</span>
-                            </td>
-                            <td>&nbsp;</td>
-                            <td>&nbsp;</td> -->
-                        </tr>
-                        <tr>
-                            <td>
-                                <input name="student" type="checkbox" id="student" {{ $user->student ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style2"><i class="fas fa-user-graduate"></i> Student Module</span>
-                            </td>
-                            <td>&nbsp;</td>
-                            <td>&nbsp;</td>
-                        </tr>
-                        <tr>
-                            <td>
-                                <input name="studentRegistration" type="checkbox" id="studentRegistration" {{ $user->student_registration ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-user-plus"></i> Student Registration</span>
-                            </td>
-                            <td>&nbsp;</td>
-                            <td>&nbsp;</td>
-                        </tr>
-                        <tr>
-                            <!-- <td>
-                                <input name="studentMigration" type="checkbox" id="studentMigration" {{ $user->student_migration ? 'checked' : '' }} />
-                            </td>
-                            <td>
-                                <span class="style7"><i class="fas fa-exchange-alt"></i> Student Migration</span>
-                            </td>
-                            <td>&nbsp;</td>
-                            <td>&nbsp;</td> -->
-                        </tr>
-                    </table>
-
-                  
-                    <div class="card-footer text-right">
-                      <input type="hidden" name="email" value="{{$user->email}}">
-                        <input class="btn btn-primary mr-1" type="submit" value="Update" />
-                        <!-- <input class="btn btn-secondary" type="reset" value="Reset" /> -->
-                    </div>
-                </form>
-
-                  
-                </div>               
-
-              </div>
-            </div>
-          </div>
-        </section>
-        <div class="settingSidebar">
-          <a href="javascript:void(0)" class="settingPanelToggle"> <i class="fa fa-spin fa-cog"></i>
-          </a>
-          <div class="settingSidebar-body ps-container ps-theme-default">
-            <div class=" fade show active">
-              <div class="setting-panel-header">Setting Panel
-              </div>
-              <div class="p-15 border-bottom">
-                <h6 class="font-medium m-b-10">Select Layout</h6>
-                <div class="selectgroup layout-color w-50">
-                  <label class="selectgroup-item">
-                    <input type="radio" name="value" value="1" class="selectgroup-input-radio select-layout" checked>
-                    <span class="selectgroup-button">Light</span>
-                  </label>
-                  <label class="selectgroup-item">
-                    <input type="radio" name="value" value="2" class="selectgroup-input-radio select-layout">
-                    <span class="selectgroup-button">Dark</span>
-                  </label>
-                </div>
-              </div>
-              <div class="p-15 border-bottom">
-                <h6 class="font-medium m-b-10">Sidebar Color</h6>
-                <div class="selectgroup selectgroup-pills sidebar-color">
-                  <label class="selectgroup-item">
-                    <input type="radio" name="icon-input" value="1" class="selectgroup-input select-sidebar">
-                    <span class="selectgroup-button selectgroup-button-icon" data-toggle="tooltip"
-                      data-original-title="Light Sidebar"><i class="fas fa-sun"></i></span>
-                  </label>
-                  <label class="selectgroup-item">
-                    <input type="radio" name="icon-input" value="2" class="selectgroup-input select-sidebar" checked>
-                    <span class="selectgroup-button selectgroup-button-icon" data-toggle="tooltip"
-                      data-original-title="Dark Sidebar"><i class="fas fa-moon"></i></span>
-                  </label>
-                </div>
-              </div>
-              <div class="p-15 border-bottom">
-                <h6 class="font-medium m-b-10">Color Theme</h6>
-                <div class="theme-setting-options">
-                  <ul class="choose-theme list-unstyled mb-0">
-                    <li title="white" class="active">
-                      <div class="white"></div>
-                    </li>
-                    <li title="cyan">
-                      <div class="cyan"></div>
-                    </li>
-                    <li title="black">
-                      <div class="black"></div>
-                    </li>
-                    <li title="purple">
-                      <div class="purple"></div>
-                    </li>
-                    <li title="orange">
-                      <div class="orange"></div>
-                    </li>
-                    <li title="green">
-                      <div class="green"></div>
-                    </li>
-                    <li title="red">
-                      <div class="red"></div>
-                    </li>
-                  </ul>
-                </div>
-              </div>
-              <div class="p-15 border-bottom">
-                <div class="theme-setting-options">
-                  <label class="m-b-0">
-                    <input type="checkbox" name="custom-switch-checkbox" class="custom-switch-input"
-                      id="mini_sidebar_setting">
-                    <span class="custom-switch-indicator"></span>
-                    <span class="control-label p-l-10">Mini Sidebar</span>
-                  </label>
-                </div>
-              </div>
-              <div class="p-15 border-bottom">
-                <div class="theme-setting-options">
-                  <label class="m-b-0">
-                    <input type="checkbox" name="custom-switch-checkbox" class="custom-switch-input"
-                      id="sticky_header_setting">
-                    <span class="custom-switch-indicator"></span>
-                    <span class="control-label p-l-10">Sticky Header</span>
-                  </label>
-                </div>
-              </div>
-              <div class="mt-4 mb-4 p-3 align-center rt-sidebar-last-ele">
-                <a href="#" class="btn btn-icon icon-left btn-primary btn-restore-theme">
-                  <i class="fas fa-undo"></i> Restore Default
-                </a>
-              </div>
-            </div>
-          </div>
+@section('content')
+<div class="eu-page">
+    <div class="eu-top">
+        <div>
+            <span class="eu-kicker">Administration / Instructor Management</span>
+            <h2 class="eu-title">Edit Instructor</h2>
+            <p class="eu-subtitle">Update instructor information and control access to permitted modules.</p>
         </div>
-      </div>
-      <footer class="main-footer">
-        <div class="footer-left">
-          <a href="https://oyschst.edu.ng" target="_blank">Oyo State College of Health, Science and Technology</a></a>
+        <div class="eu-links">
+            <a href="{{ route('instructors') }}" class="eu-btn"><i class="fas fa-chalkboard-teacher"></i> Instructors List</a>
         </div>
-        <div class="footer-right">
-        </div>
-      </footer>
     </div>
-  </div>
-   <!-- General JS Scripts -->
-   <script src="{{asset('dashboard/assets/js/app.min.js')}}"></script>
-  <!-- JS Libraies -->
-  <script src="{{asset('dashboard/assets/bundles/apexcharts/apexcharts.min.js')}}"></script>
-  <!-- Page Specific JS File -->
-  <script src="{{asset('dashboard/assets/js/page/index.js')}}"></script>
-  <!-- Template JS File -->
-  <script src="{{asset('dashboard/assets/js/scripts.js')}}"></script>
-  <!-- Custom JS File -->
-  <script src="{{asset('dashboard/assets/js/custom.js')}}"></script>
-</body>
 
+    @if(session('success'))
+        <div class="eu-alert eu-alert-success" role="alert">{{ session('success') }}</div>
+    @endif
+    @if(session('error'))
+        <div class="eu-alert eu-alert-error" role="alert">{{ session('error') }}</div>
+    @endif
+    @if($errors->any())
+        <div class="eu-alert eu-alert-error" role="alert">Please review the highlighted fields and try again.</div>
+    @endif
 
-<!-- basic-form.html  21 Nov 2019 03:54:41 GMT -->
-</html>
+    <form action="{{ route('edit-instructor.action', ['id' => $user->id]) }}" method="POST" enctype="multipart/form-data">
+        @csrf
+        @method('PUT')
+        <div class="eu-layout">
+            <div>
+                <div class="eu-card">
+                    <div class="eu-card-head">
+                        <div class="eu-head-icon"><i class="fas fa-user-cog"></i></div>
+                        <div><h3>Account Information</h3><p>Change account status, role and department.</p></div>
+                    </div>
+                    <div class="eu-card-body">
+                        <div class="eu-grid">
+                            <div class="eu-field">
+                                <label for="user_status" class="eu-label">User Status <span class="eu-required">*</span></label>
+                                <select name="user_status" id="user_status" class="eu-input" required>
+                                    <option value="Active" {{ old('user_status', $user->user_status) == 'Active' ? 'selected' : '' }}>Active</option>
+                                    <option value="Inactive" {{ old('user_status', $user->user_status) == 'Inactive' ? 'selected' : '' }}>Inactive</option>
+                                </select>
+                                @error('user_status')<span class="eu-error">{{ $message }}</span>@enderror
+                            </div>
+                            <div class="eu-field">
+                                <label for="userType" class="eu-label">User Type <span class="eu-required">*</span></label>
+                                <select name="userType" id="userType" class="eu-input" required>
+                                    <option value="Instructor" selected>Instructor</option>
+                                </select>
+                                @error('userType')<span class="eu-error">{{ $message }}</span>@enderror
+                            </div>
+                            @if((int) $user->user_type_status === 3)
+                                <div class="eu-field full">
+                                    <label for="department" class="eu-label">Department</label>
+                                    <select name="department" id="department" class="eu-input">
+                                        <option value="">Select department</option>
+                                        @foreach($allDepartment as $d)
+                                            <option value="{{ $d->dept_name }}" {{ old('department', $user->department) == $d->dept_name ? 'selected' : '' }}>{{ $d->dept_name }}</option>
+                                        @endforeach
+                                    </select>
+                                    @error('department')<span class="eu-error">{{ $message }}</span>@enderror
+                                </div>
+                            @endif
+                        </div>
+                    </div>
+                </div>
+
+                <div class="eu-card">
+                    <div class="eu-card-head">
+                        <div class="eu-head-icon"><i class="fas fa-address-card"></i></div>
+                        <div><h3>Personal Information</h3><p>Manage the instructor's contact and identity details.</p></div>
+                    </div>
+                    <div class="eu-card-body">
+                        <div class="eu-grid">
+                            <div class="eu-field full">
+                                <label for="email_display" class="eu-label">Email Address</label>
+                                <input id="email_display" type="email" class="eu-input" value="{{ $user->email }}" disabled>
+                                <input type="hidden" name="email" value="{{ $user->email }}">
+                                <p class="eu-help">Email address cannot be edited from this page.</p>
+                            </div>
+                            <div class="eu-field">
+                                <label for="last_name" class="eu-label">Last Name <span class="eu-required">*</span></label>
+                                <input id="last_name" type="text" name="last_name" class="eu-input" value="{{ old('last_name', $user->last_name) }}" required>
+                                @error('last_name')<span class="eu-error">{{ $message }}</span>@enderror
+                            </div>
+                            <div class="eu-field">
+                                <label for="first_name" class="eu-label">First Name <span class="eu-required">*</span></label>
+                                <input id="first_name" type="text" name="first_name" class="eu-input" value="{{ old('first_name', $user->first_name) }}" required>
+                                @error('first_name')<span class="eu-error">{{ $message }}</span>@enderror
+                            </div>
+                            <div class="eu-field full">
+                                <label for="phone_no" class="eu-label">Phone Number <span class="eu-required">*</span></label>
+                                <input id="phone_no" type="tel" name="phone_no" class="eu-input" value="{{ old('phone_no', $user->phone_no) }}" required>
+                                @error('phone_no')<span class="eu-error">{{ $message }}</span>@enderror
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="eu-card">
+                    <div class="eu-card-head">
+                        <div class="eu-head-icon"><i class="fas fa-lock"></i></div>
+                        <div><h3>Password & Profile Picture</h3><p>Optional security and image updates.</p></div>
+                    </div>
+                    <div class="eu-card-body">
+                        <div class="eu-grid">
+                            <div class="eu-field">
+                                <label for="password" class="eu-label">New Password</label>
+                                <div class="eu-password"><input type="password" class="eu-input" name="password" id="password" autocomplete="new-password" minlength="8"><button class="eu-show toggle-password" type="button" data-target="password" aria-label="Show or hide password">Show</button></div>
+                                <p class="eu-help">Minimum 8 characters. Leave blank to keep the existing password.</p>
+                                @error('password')<span class="eu-error">{{ $message }}</span>@enderror
+                            </div>
+                            <div class="eu-field">
+                                <label for="password_confirmation" class="eu-label">Confirm New Password</label>
+                                <div class="eu-password"><input type="password" class="eu-input" name="password_confirmation" id="password_confirmation" autocomplete="new-password"><button class="eu-show toggle-password" type="button" data-target="password_confirmation" aria-label="Show or hide confirmation password">Show</button></div>
+                            </div>
+                            <div class="eu-field full">
+                                <label for="image" class="eu-label">Profile Picture</label>
+                                <input id="image" type="file" name="image" class="eu-input" accept="image/*" style="height:auto;min-height:43px">
+                                <p class="eu-help">Leave blank to retain the current profile picture.</p>
+                                @error('image')<span class="eu-error">{{ $message }}</span>@enderror
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="eu-card">
+                    <div class="eu-card-head">
+                        <div class="eu-head-icon"><i class="fas fa-shield-alt"></i></div>
+                        <div><h3>Module Permissions</h3><p>Select the modules and sub-modules this instructor may access.</p></div>
+                    </div>
+                    <div class="eu-group">
+                        <div class="eu-group-top"><h4 class="eu-group-title">Core modules</h4><span class="eu-group-count">5 permissions</span></div>
+                        <div class="eu-permissions">
+                            <label class="eu-permission" for="classList">
+                                <input type="checkbox" name="classList" id="classList" value="1" {{ old('classList', $user->class_list ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-list" aria-hidden="true"></i><span>Class List</span>
+                            </label>
+                            <label class="eu-permission" for="courseSetup">
+                                <input type="checkbox" name="courseSetup" id="courseSetup" value="1" {{ old('courseSetup', $user->course_setup ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-book" aria-hidden="true"></i><span>Course Setup</span>
+                            </label>
+                            <label class="eu-permission" for="scoreSheet">
+                                <input type="checkbox" name="scoreSheet" id="scoreSheet" value="1" {{ old('scoreSheet', $user->score_sheet ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-chart-bar" aria-hidden="true"></i><span>Score Sheet</span>
+                            </label>
+                            <label class="eu-permission" for="result">
+                                <input type="checkbox" name="result" id="result" value="1" {{ old('result', $user->result ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-clipboard-check" aria-hidden="true"></i><span>Result Module</span>
+                            </label>
+                            <label class="eu-permission" for="accessSetup">
+                                <input type="checkbox" name="accessSetup" id="accessSetup" value="1" {{ old('accessSetup', $user->access_setup ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-unlock" aria-hidden="true"></i><span>Access Setup</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="eu-group">
+                        <div class="eu-group-top"><h4 class="eu-group-title">Result management</h4><span class="eu-group-count">1 permission</span></div>
+                        <div class="eu-permissions">
+                            <label class="eu-permission" for="resultEntry">
+                                <input type="checkbox" name="resultEntry" id="resultEntry" value="1" {{ old('resultEntry', $user->result_entry ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-keyboard" aria-hidden="true"></i><span>Result Entry</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="eu-group">
+                        <div class="eu-group-top"><h4 class="eu-group-title">People & records</h4><span class="eu-group-count">3 permissions</span></div>
+                        <div class="eu-permissions">
+                            <label class="eu-permission" for="instructors">
+                                <input type="checkbox" name="instructors" id="instructors" value="1" {{ old('instructors', $user->instructors ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-chalkboard-teacher" aria-hidden="true"></i><span>Instructors</span>
+                            </label>
+                            <label class="eu-permission" for="student">
+                                <input type="checkbox" name="student" id="student" value="1" {{ old('student', $user->student ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-user-graduate" aria-hidden="true"></i><span>Student Module</span>
+                            </label>
+                            <label class="eu-permission" for="studentRegistration">
+                                <input type="checkbox" name="studentRegistration" id="studentRegistration" value="1" {{ old('studentRegistration', $user->student_registration ? 1 : 0) ? 'checked' : '' }}>
+                                <i class="fas fa-user-plus" aria-hidden="true"></i><span>Student Registration</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="eu-actions">
+                        <a href="{{ route('instructors') }}" class="eu-btn">Cancel</a>
+                        <button type="submit" class="eu-btn eu-btn-primary"><i class="fas fa-save"></i> Save Changes</button>
+                    </div>
+                </div>
+            </div>
+
+            <aside>
+                <div class="eu-card">
+                    <div class="eu-aside-profile">
+                        <div class="eu-avatar"><i class="fas fa-user"></i></div>
+                        <h3 class="eu-person">{{ trim(($user->first_name ?? '') . ' ' . ($user->last_name ?? '')) }}</h3>
+                        <p class="eu-person-email">{{ $user->email }}</p>
+                        <span class="eu-pill {{ $user->user_status == 'Active' ? '' : 'inactive' }}">{{ $user->user_status }}</span>
+                    </div>
+                    <div class="eu-aside-notes">
+                        <h4><i class="fas fa-info-circle"></i> Before saving</h4>
+                        <p>Review the account type and permissions carefully. Only permissions available in the original instructor form are shown here. Changing them may affect access to the portal.</p>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    </form>
+</div>
+@endsection
+
+@push('scripts')
+<script>
+(function () {
+    document.querySelectorAll('.eu-page .toggle-password').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var input = document.getElementById(button.getAttribute('data-target'));
+            if (!input) return;
+            var visible = input.type === 'password';
+            input.type = visible ? 'text' : 'password';
+            button.textContent = visible ? 'Hide' : 'Show';
+        });
+    });
+})();
+</script>
+@endpush
