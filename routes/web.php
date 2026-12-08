@@ -190,6 +190,17 @@ Route::post('/reset-password', [CustomForgotPasswordController::class, 'resetPas
         ->name('admin.results.summary');
         Route::get('all-result/fetch', [ResultController::class, 'fetchResultSummary'])
         ->name('fetch.results.summary');
+        Route::get('/admin/results/bulk/status', [ResultController::class, 'bulkResultStatus'])
+        ->name('bulk-result.status');
+        Route::get('/admin/results/bulk/download', [ResultController::class, 'bulkResultDownload'])
+        ->name('bulk-result.download');
+        Route::post('/admin/results/bulk/upload', [ResultController::class, 'bulkResultUpload'])
+        ->name('bulk-result.upload');
+        Route::get('/curriculum/bulk-copy', [CourseController::class, 'bulkCurriculumPreview'])
+        ->name('curriculum.bulk.preview');
+        Route::post('/curriculum/bulk-copy', [CourseController::class, 'bulkCurriculumCopy'])
+        ->name('curriculum.bulk.copy');
+
         //---course
         Route::get('course', [CourseController::class, 'courseSetup'])
         ->name('course-setup');

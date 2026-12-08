@@ -7,8 +7,17 @@
 
 @push('styles')
 <style>
-    .re-page{--re-green:#23643a;--re-dark:#174a2a;--re-brown:#641510;--re-gold:#d5aa43;--re-border:#e1e9e3;--re-muted:#6d7c72;max-width:1080px}
+    .re-page{--re-green:#23643a;--re-dark:#174a2a;--re-brown:#641510;--re-gold:#d5aa43;--re-border:#e1e9e3;--re-muted:#6d7c72;max-width:1400px;width:100%;margin:0 auto}
     .re-page *,.re-page *::before,.re-page *::after{box-sizing:border-box}
+    .re-two-cards{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch;gap:22px}
+    .re-two-cards > *{min-width:0}
+    .re-two-cards > .re-card{display:flex;flex-direction:column}
+    .re-two-cards > .re-card > form{display:flex;flex-direction:column;flex:1}
+    .re-two-cards > .re-card > form > .re-actions{margin-top:auto}
+    .re-two-cards > .oys-bulk{margin:0;display:flex;flex-direction:column;min-width:0}
+    .re-two-cards > .oys-bulk > .ob-body{flex:1;display:flex;flex-direction:column}
+    .re-two-cards > .oys-bulk .ob-upload{margin-top:auto}
+    @media(max-width:1099px){.re-two-cards{grid-template-columns:1fr}.re-two-cards > .oys-bulk{margin-top:0}}
     .re-card{background:#fff;border:1px solid var(--re-border);border-radius:18px;overflow:hidden;box-shadow:0 10px 35px rgba(31,72,44,.05)}
     .re-card-head{padding:23px 27px;display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;background:linear-gradient(110deg,#fff,#f6faf7);border-bottom:1px solid var(--re-border)}
     .re-head-label{display:flex;align-items:center;gap:14px}
@@ -62,6 +71,7 @@
 
 @section('content')
 <div class="re-page">
+    <div class="re-two-cards">
     <div class="re-card">
         <div class="re-card-head">
             <div class="re-head-label">
@@ -79,7 +89,7 @@
                 </button>
             @endif
         </div>
-
+       
         <form action="{{ route('result-entry-admin.view') }}" method="GET" id="resultEntryForm">
             <div class="re-body">
                 <div class="re-section-label">Academic information</div>
@@ -141,6 +151,8 @@
                 </div>
             </div>
         </form>
+    </div>
+    @include('partials.bulk-result-panel')
     </div>
     <div class="re-helpbox"><i class="fas fa-shield-alt" aria-hidden="true"></i><div><strong>Result records</strong><br>Verify the selected programme, admission year, academic level, and semester before proceeding. Deleting results permanently removes records for the selected criteria if permitted by the server.</div></div>
 </div>

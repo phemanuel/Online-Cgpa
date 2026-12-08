@@ -332,190 +332,200 @@ class ResultController extends Controller
     }
 
 
+    /**
+     * Admin result entry.
+     * Existing results are read-only on page load: never append courses or rewrite units.
+     * New placeholder rows use exactly one explicitly selected curriculum session,
+     * or one unambiguous available session. Academic admission year remains separate.
+     */
     public function resultEntryAdminView(Request $request)
     {
         $user = auth()->user();
+        if (!$user || (int) $user->result_entry !== 1) {
+            return redirect()->back()->with('error', 'You do not have permission to access result entry.');
+        }
 
         $validated = $request->validate([
-            'acad_session' => 'required',
+            'acad_session' => 'required|integer|min:2010|max:2100',
             'programme' => 'required|string|exists:course_study_all,department',
             'stdLevel' => 'required|string|in:100,200,300,NDI,NDII,HNDI,HNDII',
-            'semester' => 'required',
+            'semester' => 'required|string|in:FIRST,SECOND,First,Second',
+            'curriculum_session' => ['nullable', 'regex:/^20\d{2}\/20\d{2}$/'],
         ]);
 
-        $admissionYear = $validated['acad_session'];
+        $admissionYear = (string) $validated['acad_session'];
         $programme = $validated['programme'];
         $stdLevel = $validated['stdLevel'];
-        $semester = $validated['semester'];
+        $semester = $validated['semester']; // Preserve stored FIRST/SECOND values.
+        $curriculumSession = $validated['curriculum_session'] ?? null;
 
         $passMark = ResultPassMark::first();
-
-        // 🚫 If pass mark is not set or is 0
-        if (empty($passMark)) {
-            return redirect()
-                ->route('grading')
+        if (!$passMark || (float) $passMark->pass_mark <= 0) {
+            return redirect()->route('grading')
                 ->with('error', 'Please set the pass mark before proceeding.');
         }
 
-        // 🚫 If pass mark is not set or is 0
-        if ($passMark->pass_mark <= 0) {
-            return redirect()
-                ->route('grading')
-                ->with('error', 'Please set the pass mark before proceeding.');
-        }
-
-        $curriculumCourses = Course::where('course', $programme)
-            ->where('level', $stdLevel)
-            ->where('semester', $semester)
-            ->get();
-
-        $totalCourses = $curriculumCourses->count();
-
+        // Keep the selected cohort separate from the curriculum academic session.
         $students = Registration::where('course', $programme)
             ->where('admission_year', $admissionYear)
             ->get();
-
         if ($students->isEmpty()) {
-            return redirect()->back()->with('error', 'No students found for the selected programme, level, and academic session.');
-        }
-
-
-        $computationExists = DB::table('result_computes')
-        ->where('class', $stdLevel)
-        ->where('semester', $semester)
-        ->where('session1', $admissionYear)
-        ->exists();
-
-        
-        $studentsWithFailedCourses = [];
-
-        if ($computationExists) {
-
-            foreach ($students as $student) {
-
-                $result = DB::table('results')
-                    ->where('admission_no', $student->admission_no)
-                    ->where('class', $stdLevel)
-                    ->where('semester', $semester)
-                    ->where('session1', $admissionYear)
-                    ->first();
-
-                if (!$result) {
-                    continue;
-                }
-
-                $failedCoursesList = [];
-
-                for ($i = 1; $i <= 50; $i++) {
-
-                    $scoreCol  = 'score' . $i;
-                    $ctitleCol = 'ctitle' . $i;
-
-                    if (
-                        isset($result->$scoreCol) &&
-                        is_numeric($result->$scoreCol) &&
-                        $result->$scoreCol < $passMark->pass_mark
-                    ) {
-                        if (!empty($result->$ctitleCol)) {
-                            $failedCoursesList[] = trim($result->$ctitleCol);
-                        }
-                    }
-                }
-
-                if (!empty($failedCoursesList)) {
-                    $studentsWithFailedCourses[$student->admission_no] = $failedCoursesList;
-                }
-            }
+            return redirect()->back()->with('error', 'No registered students found for the selected programme and admission year.');
         }
 
         $existingResults = Result::where('course', $programme)
             ->where('class', $stdLevel)
             ->where('session1', $admissionYear)
             ->where('semester', $semester)
+            ->orderBy('id')
             ->get();
 
-        $existingAdmissionNumbers = $existingResults->pluck('admission_no')->toArray();
+        $computationExists = ResultCompute::where('course', $programme)
+            ->where('class', $stdLevel)
+            ->where('session1', $admissionYear)
+            ->where('semester', $semester)
+            ->exists();
 
-        foreach ($students as $student) {
-            if (!in_array($student->admission_no, $existingAdmissionNumbers)) {
-                // First-time result entry
-                $resultData = new Result();
-                $resultData->admission_no = $student->admission_no;
-                $resultData->surname = $student->surname;
-                $resultData->first_name = $student->first_name;
-                $resultData->other_name = $student->other_name;
-                $resultData->semester = $semester;
-                $resultData->course = $programme;
-                $resultData->class = $stdLevel;
-                $resultData->session1 = $admissionYear;
-                $resultData->picture_dir = $student->picture_dir;
+        $existingAdmissionNumbers = $existingResults->pluck('admission_no')->map(
+            static fn ($value) => trim((string) $value)
+        )->all();
+        $newStudents = $students->filter(static function ($student) use ($existingAdmissionNumbers) {
+            return !in_array(trim((string) $student->admission_no), $existingAdmissionNumbers, true);
+        });
 
-                $courseIndex = 1;
+        // Inspect actual result slot columns instead of assuming 19 or 50.
+        $resultColumns = array_fill_keys(\Illuminate\Support\Facades\Schema::getColumnListing('results'), true);
+        $maxSlots = 0;
+        for ($i = 1; $i <= 50; $i++) {
+            if (!isset($resultColumns["subject{$i}"], $resultColumns["ctitle{$i}"],
+                       $resultColumns["unit{$i}"], $resultColumns["score{$i}"])) {
+                break;
+            }
+            $maxSlots = $i;
+        }
+        if ($maxSlots === 0) {
+            return redirect()->back()->with('error', 'The results table has no complete course slots. Check its structure.');
+        }
 
-                foreach ($curriculumCourses as $course) {
-                    $resultData->{'subject' . $courseIndex} = $course->course_title;
-                    $resultData->{'ctitle' . $courseIndex} = $course->course_code;
-                    $resultData->{'unit' . $courseIndex} = $course->course_unit;
-                    $resultData->{'score' . $courseIndex} = 0;
-                    $courseIndex++;
+        $curriculumCourses = collect();
+        // New records must never be generated from a mixture of academic sessions.
+        // When no new records are needed, existing result rows can be displayed as stored.
+        if ($newStudents->isNotEmpty() && !$computationExists) {
+            $availableSessions = Course::where('course', $programme)
+                ->where('level', $stdLevel)
+                ->where('semester', $semester)
+                ->whereNotNull('session1')
+                ->distinct()
+                ->pluck('session1')
+                ->filter()
+                ->values();
+
+            if (!$curriculumSession) {
+                if ($availableSessions->count() !== 1) {
+                    return redirect()->back()->withInput()->with('error',
+                        'Select the curriculum academic session before creating results. '
+                        . 'The selected programme/level/semester has '
+                        . $availableSessions->count() . ' available curriculum sessions. '
+                        . 'Admission year and curriculum session are different.');
                 }
+                $curriculumSession = (string) $availableSessions->first();
+            }
 
-                if (isset($studentsWithFailedCourses[$student->admission_no])) {
-                    foreach ($studentsWithFailedCourses[$student->admission_no] as $failedCourseTitle) {
-                        $resultData->{'subject' . $courseIndex} = $failedCourseTitle;
-                        $resultData->{'ctitle' . $courseIndex} = 'REPEAT';
-                        $resultData->{'unit' . $courseIndex} = 0;
-                        $resultData->{'score' . $courseIndex} = 0;
-                        $courseIndex++;
+            $curriculumCourses = Course::where('course', $programme)
+                ->where('session1', $curriculumSession)
+                ->where('level', $stdLevel)
+                ->where('semester', $semester)
+                ->orderBy('id')
+                ->get();
+
+            if ($curriculumCourses->isEmpty()) {
+                return redirect()->back()->withInput()->with('error',
+                    "No curriculum found for {$programme}, {$stdLevel} {$semester}, {$curriculumSession}.");
+            }
+            if ($curriculumCourses->count() > $maxSlots) {
+                return redirect()->back()->with('error',
+                    "Curriculum has {$curriculumCourses->count()} courses, but the results table supports {$maxSlots} complete slots. No results were changed.");
+            }
+
+            // Course codes must be unique within the selected session.
+            $codes = [];
+            foreach ($curriculumCourses as $course) {
+                $key = strtoupper(preg_replace('/\\s+/', '', trim((string) $course->course_code)));
+                if ($key === '' || isset($codes[$key])) {
+                    return redirect()->back()->with('error',
+                        "Missing or duplicate course code {$course->course_code} in the selected curriculum. No results were changed.");
+                }
+                $codes[$key] = true;
+            }
+
+            // Create placeholders only for students without records; do not update old rows.
+            // Prevent placeholder creation after computation.
+            DB::transaction(function () use ($newStudents, $programme, $stdLevel, $semester,
+                $admissionYear, $curriculumCourses, &$existingResults) {
+                foreach ($newStudents as $student) {
+                    $alreadyExists = Result::where('admission_no', $student->admission_no)
+                        ->where('course', $programme)
+                        ->where('class', $stdLevel)
+                        ->where('session1', $admissionYear)
+                        ->where('semester', $semester)
+                        ->exists();
+                    if ($alreadyExists) {
+                        continue;
+                    }
+                    $result = new Result();
+                    $result->admission_no = $student->admission_no;
+                    $result->surname = $student->surname;
+                    $result->first_name = $student->first_name;
+                    $result->other_name = $student->other_name;
+                    $result->semester = $semester;
+                    $result->course = $programme;
+                    $result->class = $stdLevel;
+                    $result->session1 = $admissionYear;
+                    $result->picture_dir = $student->picture_dir;
+                    foreach ($curriculumCourses as $index => $course) {
+                        $slot = $index + 1;
+                        $result->{"subject{$slot}"} = $course->course_title;
+                        $result->{"ctitle{$slot}"} = $course->course_code;
+                        $result->{"unit{$slot}"} = $course->course_unit;
+                        $result->{"score{$slot}"} = 0;
+                    }
+                    $result->no_of_course = $curriculumCourses->count();
+                    $result->save();
+                    $existingResults->push($result);
+                }
+            });
+        }
+
+        // All existing records retain their original slots, titles, scores and units.
+        $studentsWithFailedCourses = [];
+        if ($computationExists) {
+            foreach ($existingResults as $result) {
+                $failed = [];
+                for ($i = 1; $i <= $maxSlots; $i++) {
+                    $code = trim((string) ($result->{"ctitle{$i}"} ?? ''));
+                    $score = $result->{"score{$i}"} ?? null;
+                    if ($code !== '' && $code !== 'REPEAT' && is_numeric($score)
+                        && (float) $score < (float) $passMark->pass_mark) {
+                        $failed[] = $code;
                     }
                 }
-
-                $resultData->no_of_course = $courseIndex - 1;
-                $resultData->save();
-
-                $existingResults->push($resultData);
-            } else {
-                // Existing student result, check for missing new courses
-                $result = $existingResults->where('admission_no', $student->admission_no)->first();
-                $existingCourseCodes = [];
-
-                for ($i = 1; $i <= 50; $i++) {
-                    $code = $result->{'ctitle' . $i} ?? null;
-                    if ($code) {
-                        $existingCourseCodes[] = $code;
-                    }
+                if ($failed) {
+                    $studentsWithFailedCourses[$result->admission_no] = $failed;
                 }
-
-                $currentIndex = $result->no_of_course + 1;
-
-                foreach ($curriculumCourses as $course) {
-                    if (!in_array($course->course_code, $existingCourseCodes)) {
-                        $result->{'subject' . $currentIndex} = $course->course_title;
-                        $result->{'ctitle' . $currentIndex} = $course->course_code;
-                        $result->{'unit' . $currentIndex} = $course->course_unit;
-                        $result->{'score' . $currentIndex} = 0;
-                        $currentIndex++;
-                    }
-                }
-
-                $result->no_of_course = $currentIndex - 1;
-                $result->save();
             }
         }
 
-        // Prepare course list and scores
         $currentCourses = collect();
         $maxSubjects = 0;
-
         foreach ($existingResults as $result) {
-            for ($i = 1; $i <= $result->no_of_course; $i++) {
-                $subject = $result->{'subject' . $i} ?? null;
-                $ctitle = $result->{'ctitle' . $i} ?? null;
-                $unit = $result->{'unit' . $i} ?? null;
-
-                if ($subject && $ctitle !== 'REPEAT') {
+            $limit = min($maxSlots, max(0, (int) $result->no_of_course));
+            for ($i = 1; $i <= $limit; $i++) {
+                $subject = $result->{"subject{$i}"} ?? null;
+                $ctitle = $result->{"ctitle{$i}"} ?? null;
+                $unit = $result->{"unit{$i}"} ?? null;
+                if ($subject && $ctitle && strtoupper(trim((string) $ctitle)) !== 'REPEAT') {
                     $maxSubjects = max($maxSubjects, $i);
-                    $currentCourses->push((object)[
+                    $currentCourses->push((object) [
                         'course_title' => $subject,
                         'course_code' => $ctitle,
                         'course_unit' => $unit,
@@ -525,29 +535,35 @@ class ResultController extends Controller
                 }
             }
         }
-
-        $currentCourses = $currentCourses->unique('course_code')->values();
-        $courses = $currentCourses;
-
+        $courses = $currentCourses->unique('course_code')->values();
+        $totalCourses = $courses->count();
         $studentScores = [];
         foreach ($existingResults as $result) {
             for ($i = 1; $i <= $maxSubjects; $i++) {
-                $studentScores[$result->admission_no][$i] = $result->{'score' . $i} ?? 0;
+                $studentScores[$result->admission_no][$i] = $result->{"score{$i}"} ?? 0;
             }
         }
 
-        // Log activity
-        \App\Models\LogActivity::create([
-            'user_id' => auth()->id(),
-            'ip_address' => request()->ip(),
-            'activity' => 'Result entry viewed by ' . auth()->user()->last_name . ' ' . auth()->user()->first_name,
-            'activity_date' => now(),
-        ]);
+        if (auth()->check()) {
+            \App\Models\LogActivity::create([
+                'user_id' => auth()->id(),
+                'ip_address' => request()->ip(),
+                'activity' => 'Result entry viewed by ' . auth()->user()->last_name . ' ' . auth()->user()->first_name,
+                'activity_date' => now(),
+            ]);
+        }
+
+        // Display saved Result rows rather than the Registration cohort.
+        // Historical results may exist for students who are no longer present
+        // in the registrations selection. Each row is rendered with the
+        // original admission number, saved score slots, and Result ID.
+        // This assignment does NOT modify any database records.
+        $students = $existingResults->sortBy('admission_no')->values();
 
         return view('layout.result-entry-view-admin', compact(
             'students', 'existingResults', 'courses', 'studentScores',
-            'programme', 'admissionYear', 'stdLevel', 'semester', 'totalCourses', 'studentsWithFailedCourses',
-            'computationExists','passMark'
+            'programme', 'admissionYear', 'stdLevel', 'semester', 'totalCourses',
+            'studentsWithFailedCourses', 'computationExists', 'passMark'
         ));
     }
 
@@ -5134,5 +5150,300 @@ class ResultController extends Controller
         ]);
     }
 
+
+
+    /** Bulk results: admin/superadmin only, with the same programme scope as Result Entry. */
+    private function bulkResultSelection(Request $request): array
+    {
+        $data = $request->validate([
+            'programme' => 'required|string|exists:course_study_all,department',
+            'acad_session' => 'required|integer|min:2000|max:2100', // admission cohort year
+            'curriculum_session' => ['required', 'regex:/^20\d{2}\/20\d{2}$/'],
+            'stdLevel' => 'required|in:100,200,300,NDI,NDII,HNDI,HNDII',
+            'semester' => 'required|in:First,Second,FIRST,SECOND',
+        ]);
+        $data['semester'] = ucfirst(strtolower($data['semester']));
+        $user = auth()->user();
+        abort_unless($user && (int) $user->result_entry === 1, 403);
+        abort_unless(in_array((int) $user->user_type_status, [1, 2], true), 403);
+        if ((int) $user->user_type_status !== 1 && $user->department !== 'ICT') {
+            abort_unless(CourseStudyAll::where('department', $data['programme'])
+                ->where('dept', $user->department)->exists(), 403);
+        }
+        [$start, $end] = array_map('intval', explode('/', $data['curriculum_session']));
+        if ($end !== $start + 1) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'curriculum_session' => 'Select a valid consecutive academic session.',
+            ]);
+        }
+        return $data;
+    }
+
+    private function bulkResultIsLocked(array $data): bool
+    {
+        $filters = [
+            'course' => $data['programme'],
+            'class' => $data['stdLevel'],
+            'semester' => $data['semester'],
+            'session1' => $data['acad_session'],
+        ];
+        // Existing raw records count as entered even if every score is currently zero.
+        // This deliberately prevents overwriting manually created empty result rows.
+        return Result::where($filters)->exists() || ResultCompute::where($filters)->exists();
+    }
+
+    private function bulkResultCourses(array $data)
+    {
+        $courses = Course::where('course', $data['programme'])
+            ->where('session1', $data['curriculum_session'])
+            ->where('level', $data['stdLevel'])
+            ->whereRaw('LOWER(semester) = ?', [strtolower($data['semester'])])
+            ->orderBy('course_code')->get();
+        if ($courses->isEmpty()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'curriculum_session' => 'No courses exist for the selected programme, curriculum session, level and semester.',
+            ]);
+        }
+        if ($courses->count() > 50) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'curriculum_session' => 'More than 50 courses found. The current result table supports at most 50 score slots.',
+            ]);
+        }
+        $codes = $courses->map(fn ($c) => strtoupper(preg_replace('/\s+/', '', trim((string) $c->course_code))));
+        if ($codes->contains('') || $codes->unique()->count() !== $codes->count()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'curriculum_session' => 'Curriculum has missing or duplicate course codes. Correct it before continuing.',
+            ]);
+        }
+        return $courses;
+    }
+
+    private function bulkResultStudents(array $data)
+    {
+        $students = Registration::where('course', $data['programme'])
+            ->where('admission_year', $data['acad_session'])
+            ->orderBy('admission_no')->get();
+        if ($students->isEmpty()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'acad_session' => 'No registered students found for this admission cohort.',
+            ]);
+        }
+        $admissions = $students->pluck('admission_no')->map(fn ($v) => trim((string) $v));
+        if ($admissions->contains('') || $admissions->unique()->count() !== $admissions->count()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'acad_session' => 'Missing or duplicate student matric numbers detected.',
+            ]);
+        }
+        return $students;
+    }
+
+    public function bulkResultStatus(Request $request)
+    {
+        $data = $this->bulkResultSelection($request);
+        $locked = $this->bulkResultIsLocked($data);
+        $courses = $this->bulkResultCourses($data);
+        $students = $this->bulkResultStudents($data);
+        return response()->json([
+            'available' => !$locked,
+            'locked' => $locked,
+            'message' => $locked
+                ? 'A result entry or computation already exists for this selection. Bulk download and upload are disabled.'
+                : 'Ready: ' . $students->count() . ' students and ' . $courses->count() . ' courses.',
+        ]);
+    }
+
+    public function bulkResultDownload(Request $request)
+    {
+        $data = $this->bulkResultSelection($request);
+        abort_if($this->bulkResultIsLocked($data), 409,
+            'Bulk download is disabled because results have already been entered or computed.');
+        $courses = $this->bulkResultCourses($data);
+        $students = $this->bulkResultStudents($data);
+
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Scores');
+        $headers = ['Matric Number', 'Surname', 'First Name', 'Other Name'];
+        foreach ($courses as $course) $headers[] = trim((string) $course->course_code);
+        foreach ($headers as $index => $label) {
+            $sheet->setCellValue([ $index + 1, 1 ], $label);
+        }
+        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->getFill()
+            ->setFillType('solid')->getStartColor()->setARGB('FF23643A');
+        $sheet->freezePane('E2');
+        $sheet->setAutoFilter('A1:' . $sheet->getHighestColumn() . '1');
+        foreach (['A'=>23,'B'=>22,'C'=>20,'D'=>20] as $column=>$width) {
+            $sheet->getColumnDimension($column)->setWidth($width);
+        }
+        for ($col = 5; $col <= count($headers); $col++) {
+            $sheet->getColumnDimension(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($col))->setWidth(15);
+        }
+        foreach ($students as $index => $student) {
+            $row = $index + 2;
+            foreach (['admission_no','surname','first_name','other_name'] as $column => $attribute) {
+                $sheet->setCellValueExplicit([ $column + 1, $row ],
+                    (string) ($student->{$attribute} ?? ''),
+                    \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            }
+        }
+        if ($students->count() > 0) {
+            $scoreRange = 'E2:' . $sheet->getHighestColumn() . ($students->count() + 1);
+            $validation = $sheet->getCell('E2')->getDataValidation();
+            $validation->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_DECIMAL);
+            $validation->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_STOP);
+            $validation->setAllowBlank(false)->setShowErrorMessage(true);
+            $validation->setErrorTitle('Invalid score')->setError('Enter a score between 0 and 100.');
+            $validation->setOperator(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::OPERATOR_BETWEEN);
+            $validation->setFormula1('0')->setFormula2('100');
+            for ($r=2; $r <= $students->count()+1; $r++) {
+                for ($c=5; $c<=count($headers); $c++) {
+                    $sheet->getCell([$c,$r])->setDataValidation(clone $validation);
+                }
+            }
+        }
+        $meta = $spreadsheet->createSheet();
+        $meta->setTitle('Template Info');
+        $metadata = [
+            ['Template','OYSCOHEST BULK RESULT v1'],
+            ['Programme',$data['programme']],
+            ['Admission Year',(string)$data['acad_session']],
+            ['Curriculum Session',$data['curriculum_session']],
+            ['Level',$data['stdLevel']],
+            ['Semester',$data['semester']],
+            ['Instructions','Enter 0-100 in every course cell. Do not change student identifiers or course headers.'],
+        ];
+        foreach ($metadata as $index => $entry) {
+            $meta->setCellValue('A'.($index+1),$entry[0]);
+            $meta->setCellValueExplicit('B'.($index+1),$entry[1],\PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        }
+        $meta->getColumnDimension('A')->setWidth(25);
+        $meta->getColumnDimension('B')->setWidth(90);
+        $spreadsheet->setActiveSheetIndex(0);
+        $filename = 'bulk_scores_' . preg_replace('/[^A-Za-z0-9_-]/','_', $data['programme'])
+            . '_' . $data['stdLevel'] . '_' . $data['semester'] . '_' . $data['acad_session'] . '.xlsx';
+        $temp = tempnam(sys_get_temp_dir(), 'oybulk_');
+        try {
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($temp);
+            return response()->download($temp, $filename)->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            @unlink($temp);
+            throw $e;
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+        }
+    }
+
+    public function bulkResultUpload(Request $request)
+    {
+        $data = $this->bulkResultSelection($request);
+        $request->validate(['file' => 'required|file|mimes:xlsx|max:5120']);
+        // Check the lock before parsing, then again inside the transaction.
+        abort_if($this->bulkResultIsLocked($data), 409, 'Results already exist. Bulk upload disabled.');
+        $courses = $this->bulkResultCourses($data);
+        $students = $this->bulkResultStudents($data);
+        $file = $request->file('file');
+        $reader = new \PhpOffice\PhpSpreadsheet\Reader\Xlsx();
+        $reader->setReadDataOnly(true);
+        $workbook = $reader->load($file->getRealPath());
+        try {
+            if (!$workbook->sheetNameExists('Scores') || !$workbook->sheetNameExists('Template Info')) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['file' => 'Invalid template: expected Scores and Template Info sheets.']);
+            }
+            $info = $workbook->getSheetByName('Template Info');
+            $expected = [
+                'B1'=>'OYSCOHEST BULK RESULT v1', 'B2'=>$data['programme'],
+                'B3'=>(string)$data['acad_session'], 'B4'=>$data['curriculum_session'],
+                'B5'=>$data['stdLevel'], 'B6'=>$data['semester'],
+            ];
+            foreach ($expected as $cell => $value) {
+                if (trim((string)$info->getCell($cell)->getValue()) !== $value) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['file' => 'Template does not match the selected programme, session, cohort, level or semester.']);
+                }
+            }
+            $sheet = $workbook->getSheetByName('Scores');
+            $headers = ['Matric Number','Surname','First Name','Other Name'];
+            foreach ($courses as $course) $headers[] = trim((string)$course->course_code);
+            if ($sheet->getHighestColumn() !== \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($headers))) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['file' => 'Unexpected columns. Do not add or remove course columns.']);
+            }
+            foreach ($headers as $col=>$header) {
+                if (trim((string)$sheet->getCell([$col+1,1])->getValue()) !== $header) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['file' => 'Course headings have been changed or reordered.']);
+                }
+            }
+            $studentMap = $students->keyBy(fn ($s) => trim((string)$s->admission_no));
+            $records = [];
+            $last = $sheet->getHighestRow();
+            if ($last !== $students->count()+1) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['file' => 'Student row count differs from registration records.']);
+            }
+            for ($row=2;$row<=$last;$row++) {
+                $admission = trim((string)$sheet->getCell([1,$row])->getValue());
+                if (!$studentMap->has($admission) || isset($records[$admission])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['file' => "Unknown or repeated matric number on row {$row}."]);
+                }
+                $student = $studentMap->get($admission);
+                foreach (['surname','first_name','other_name'] as $i=>$field) {
+                    if (trim((string)$sheet->getCell([$i+2,$row])->getValue()) !== trim((string)($student->{$field} ?? ''))) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['file' => "Student details changed on row {$row}."]);
+                    }
+                }
+                $scores = [];
+                foreach ($courses as $i=>$course) {
+                    $cell = $sheet->getCell([$i+5,$row]);
+                    if ($cell->isFormula()) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['file' => "Formulas are not permitted (row {$row})."]);
+                    }
+                    $value=$cell->getValue();
+                    if ($value === null || $value === '' || !is_numeric($value) || (float)$value<0 || (float)$value>100) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['file' => "Invalid/missing score on row {$row}: {$course->course_code} (0-100 required)."]);
+                    }
+                    $scores[]=(float)$value;
+                }
+                $records[$admission]=$scores;
+            }
+            DB::transaction(function () use ($data,$studentMap,$courses,$records) {
+                // Lock scope against concurrent bulk imports. Locks a cohort's registration rows
+                // (unlike an empty results table, these rows already exist).
+                Registration::where('course',$data['programme'])
+                    ->where('admission_year',$data['acad_session'])
+                    ->orderBy('id')->lockForUpdate()->get();
+                if ($this->bulkResultIsLocked($data)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['file'=>'Result entry/computation already exists; import cancelled.']);
+                }
+                foreach ($records as $admission=>$scores) {
+                    $student=$studentMap->get($admission);
+                    $result=new Result();
+                    $result->admission_no=$admission;
+                    $result->surname=$student->surname;
+                    $result->first_name=$student->first_name;
+                    $result->other_name=$student->other_name;
+                    $result->picture_dir=$student->picture_dir;
+                    $result->course=$data['programme'];
+                    $result->class=$data['stdLevel'];
+                    $result->semester=$data['semester'];
+                    $result->session1=$data['acad_session']; // Existing results schema stores admission cohort
+                    $result->no_of_course=$courses->count();
+                    foreach ($courses as $i=>$course) {
+                        $slot=$i+1;
+                        $result->{"subject{$slot}"}=$course->course_title;
+                        $result->{"ctitle{$slot}"}=$course->course_code;
+                        $result->{"unit{$slot}"}=$course->course_unit;
+                        $result->{"score{$slot}"}=$scores[$i];
+                    }
+                    $result->save();
+                }
+                \App\Models\LogActivity::create([
+                    'user_id'=>auth()->id(),'ip_address'=>request()->ip(),
+                    'activity'=>'Bulk result import: '.$data['programme'].' '.$data['stdLevel'].' '.$data['semester'].' cohort '.$data['acad_session'].' curriculum '.$data['curriculum_session'].' ('.count($records).' students)',
+                    'activity_date'=>now(),
+                ]);
+            });
+            return back()->with('success', count($records).' students imported successfully. The bulk sheet is now locked for this selection.');
+        } finally {
+            $workbook->disconnectWorksheets();
+        }
+    }
 
 }

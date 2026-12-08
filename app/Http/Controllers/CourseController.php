@@ -395,6 +395,131 @@ class CourseController extends Controller
             ->with('success', 'Course updated in the '.$course->session1.' curriculum.');
     }
 
+
+    /**
+     * Preflight inventory for a non-destructive all-programme copy.
+     * Duplicate rows with identical course definitions are collapsed in the copy only.
+     * Conflicting definitions are never resolved automatically.
+     */
+    private function bulkCurriculumInventory(): array
+    {
+        $source = '2023/2024';
+        $target = '2026/2027';
+        $courses = Course::where('session1', $source)->orderBy('id')->get();
+        $groups = $courses->groupBy(fn ($course) => trim((string) $course->course));
+        $inventory = [];
+        foreach ($groups as $programme => $rows) {
+            $distinct = [];
+            $duplicateCount = 0;
+            $conflicts = [];
+            foreach ($rows as $course) {
+                $level = strtoupper(trim((string) $course->level));
+                $semester = strtoupper(trim((string) $course->semester));
+                $code = strtoupper(preg_replace('/\\s+/', '', trim((string) $course->course_code)));
+                $key = $level . '|' . $semester . '|' . $code;
+                if ($level === '' || $semester === '' || $code === '') {
+                    $conflicts[] = 'Invalid level, semester or code (ID '.$course->id.')';
+                    continue;
+                }
+                if (!isset($distinct[$key])) {
+                    $distinct[$key] = $course;
+                    continue;
+                }
+                $original = $distinct[$key];
+                $sameTitle = mb_strtolower(trim((string) $original->course_title)) === mb_strtolower(trim((string) $course->course_title));
+                $sameUnit = abs((float) $original->course_unit - (float) $course->course_unit) < 0.00001;
+                if (!$sameTitle || !$sameUnit) {
+                    $conflicts[] = $level.' '.$semester.' '.$code.' (IDs '.$original->id.' and '.$course->id.': title/unit mismatch)';
+                } else {
+                    $duplicateCount++;
+                }
+            }
+            $hasTarget = Course::where('course', $programme)->where('session1', $target)->exists();
+            $hasState = DB::table('curriculum_session_states')->where('programme', $programme)->where('session1', $target)->exists();
+            $inventory[] = [
+                'programme' => $programme,
+                'source' => $rows->count(),
+                'unique' => count($distinct),
+                'duplicates' => $duplicateCount,
+                'conflicts' => $conflicts,
+                'already_exists' => $hasTarget || $hasState,
+                'courses' => array_values($distinct),
+            ];
+        }
+        usort($inventory, fn ($a, $b) => strcasecmp($a['programme'], $b['programme']));
+        return $inventory;
+    }
+
+    public function bulkCurriculumPreview()
+    {
+        $this->ensureCurriculumCorrectionAdmin();
+        $inventory = $this->bulkCurriculumInventory();
+        return view('layout.curriculum-bulk-copy', compact('inventory'));
+    }
+
+    public function bulkCurriculumCopy(Request $request)
+    {
+        $this->ensureCurriculumCorrectionAdmin();
+        $request->validate(['confirmation' => 'required|in:COPY 2026/2027']);
+        $source = '2023/2024';
+        $target = '2026/2027';
+
+        // A single transaction means unexpected errors do not leave partial bulk copies.
+        try {
+            $summary = DB::transaction(function () use ($source, $target) {
+                // Serialize duplicate bulk-copy requests by locking a stable source row.
+                Course::where('session1', $source)->orderBy('id')->lockForUpdate()->get(['id']);
+                $inventory = $this->bulkCurriculumInventory();
+                $summary = ['programmes' => 0, 'courses' => 0, 'duplicates' => 0, 'skipped' => 0, 'conflicted' => []];
+                foreach ($inventory as $item) {
+                    $programme = $item['programme'];
+                    if ($item['already_exists']) {
+                        $summary['skipped']++;
+                        continue;
+                    }
+                    if ($item['conflicts']) {
+                        $summary['conflicted'][] = $programme;
+                        continue;
+                    }
+                    if ($item['unique'] === 0) {
+                        $summary['conflicted'][] = $programme;
+                        continue;
+                    }
+
+                    DB::table('curriculum_session_states')->insert([
+                        'programme' => $programme,
+                        'session1' => $target,
+                        'status' => 'draft',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    foreach ($item['courses'] as $course) {
+                        $new = $course->replicate();
+                        $new->session1 = $target;
+                        $new->save();
+                    }
+                    $summary['programmes']++;
+                    $summary['courses'] += $item['unique'];
+                    $summary['duplicates'] += $item['duplicates'];
+                    $this->logCurriculumChange($programme, $target, 'bulk_copy', null,
+                        ['source_session' => $source, 'source_rows' => $item['source']],
+                        ['target_session' => $target, 'courses_copied' => $item['unique'], 'duplicates_omitted' => $item['duplicates']]);
+                }
+                return $summary;
+            }, 3);
+        } catch (\Throwable $e) {
+            Log::error('Bulk curriculum copy failed', ['message' => $e->getMessage()]);
+            return back()->with('error', 'Bulk copy was rolled back. Check the application log. No source curriculum was changed.');
+        }
+
+        $message = "Copied {$summary['courses']} courses in {$summary['programmes']} programmes to {$target}; "
+            . "omitted {$summary['duplicates']} identical duplicates; skipped {$summary['skipped']} existing destination programmes.";
+        if ($summary['conflicted']) {
+            $message .= ' Source conflicts require review in: '.implode(', ', $summary['conflicted']).'.';
+        }
+        return redirect()->route('curriculum.bulk.preview')->with('success', $message);
+    }
+
     /** Copy the ENTIRE programme curriculum from one academic session to its immediate successor. */
     public function curriculumDuplicate(Request $request)
     {

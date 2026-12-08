@@ -184,6 +184,17 @@
     </div>
     </div>
 
+    @if((int) auth()->user()->user_type_status === 1)
+    <div class="cc-card" style="margin-top:22px">
+        <div class="cc-card-header"><div class="cc-card-icon"><i class="fas fa-layer-group" aria-hidden="true"></i></div>
+            <div><h2>Bulk Copy — All Programmes</h2><p>Copy 2023/2024 curricula into 2026/2027, with duplicate checks and no overwriting.</p></div>
+        </div>
+        <div class="cc-body"><p class="cc-note">Superadmin only. Preview counts, conflicting source courses and destination availability before copying. New curricula remain in Draft status.</p>
+            <a href="{{ route('curriculum.bulk.preview') }}" class="cc-button" style="margin-top:13px"><i class="fas fa-list-check"></i> Preview Bulk Copy</a>
+        </div>
+    </div>
+    @endif
+
     <div class="cc-help"><i class="fas fa-lightbulb" aria-hidden="true"></i><div>To create a programme, use <strong>Create Programme</strong>. The new programme is saved using the existing programme registration endpoint.</div></div>
 
     <dialog class="cc-dialog" id="createProgrammeModal" aria-labelledby="createProgrammeLabel">
